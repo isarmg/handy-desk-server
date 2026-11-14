@@ -794,18 +794,24 @@ async fn serve_client(
     }
     let capabilities_json =
         serde_json::to_string(&capabilities).map_err(|error| AppError::Internal(error.into()))?;
+    let wake = state.operations.wake_for_device(&id);
     let changed=sqlx::query("UPDATE devices SET session_id=?,last_seen_at_micros=?,capabilities_json=?,addresses_json=NULL,addresses_at_micros=NULL WHERE device_id=? AND installation_id=? AND revoked_at_micros IS NULL AND credential_hash=?")
         .bind(session).bind(db::now_micros()?).bind(capabilities_json).bind(&id).bind(binding.installation_id.to_string()).bind(authenticated_credential_hash).execute(&state.pool).await?.rows_affected();
     if changed != 1 {
         return Err(AppError::Unauthorized);
     }
+    let initial_policy =
+        crate::access::policy(&state.pool, &state.secrets, &policy_identity, Some(session)).await?;
+    for peer in initial_policy.peers.iter().filter(|peer| peer.online) {
+        state
+            .operations
+            .wake_for_device(&peer.binding.device_id.to_string())
+            .notify_one();
+    }
     send(
         &mut socket,
         ManagerMessage::AccessPolicy {
-            policy: Box::new(
-                crate::access::policy(&state.pool, &state.secrets, &policy_identity, Some(session))
-                    .await?,
-            ),
+            policy: Box::new(initial_policy),
         },
     )
     .await?;
@@ -836,7 +842,6 @@ async fn serve_client(
                 .await?,
         );
     }
-    let wake = state.operations.wake_for_device(&id);
     let mut poll = tokio::time::interval(Duration::from_secs(5));
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_seen = Instant::now();
@@ -1391,7 +1396,7 @@ mod tests {
         use xscs_protocol::{
             Backend, Capabilities, ClientOs, ExecutionMode, HostAddress, InstanceRole,
         };
-        timeout(Duration::from_secs(20), async {
+        timeout(Duration::from_secs(30), async {
             let pool = SqlitePoolOptions::new()
                 .max_connections(1)
                 .connect("sqlite::memory:")
@@ -1602,6 +1607,33 @@ mod tests {
                     }
                 }
             }
+            sockets[0].close(None).await.unwrap();
+            timeout(Duration::from_secs(6), async {
+                loop {
+                    if let Frame::Text(text) = sockets[1].next().await.unwrap().unwrap()
+                        && let ManagerMessage::AccessPolicy { policy } = serde_json::from_str(&text).unwrap()
+                        && policy.peers.iter().any(|peer| peer.binding == controller_binding && !peer.online)
+                    { break; }
+                }
+            }).await.expect("host must observe the controller disconnect");
+            let mut request = format!("ws://{address}{}", xscs_protocol::CONNECT_PATH)
+                .into_client_request().unwrap();
+            request.headers_mut().insert(header::AUTHORIZATION,
+                format!("Bearer {controller_token}").parse().unwrap());
+            request.headers_mut().insert("sec-websocket-protocol", WEBSOCKET_SUBPROTOCOL.parse().unwrap());
+            let (mut reconnected, _) = connect_async(request).await.unwrap();
+            reconnected.send(Frame::Text(serde_json::to_string(&ClientMessage::Hello {
+                binding: controller_binding.clone(), capabilities: caps.clone(), active_operation: None,
+            }).unwrap().into())).await.unwrap();
+            timeout(Duration::from_secs(1), async {
+                loop {
+                    if let Frame::Text(text) = sockets[1].next().await.unwrap().unwrap()
+                        && let ManagerMessage::AccessPolicy { policy } = serde_json::from_str(&text).unwrap()
+                        && policy.peers.iter().any(|peer| peer.binding == controller_binding && peer.online)
+                    { break; }
+                }
+            }).await.expect("reconnected controller must be authorized before the next five-second poll");
+            sockets[0] = reconnected;
             let rules = crate::access::rules(&pool, &host.device.id).await.unwrap();
             crate::access::replace_rules(
                 &pool,
