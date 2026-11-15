@@ -33,7 +33,7 @@ pub fn diagnostics(v: &Value) -> bool {
 pub fn device(v: &Value) -> bool {
     fields(v, &["id", "name"], string)
         && member(&v["role"], &["controller", "controlled"])
-        && (v["backend"].is_null() || member(&v["backend"], &["rustdesk", "one_kvm"]))
+        && member(&v["backend"], &["rustdesk", "one_kvm"])
         && v["addresses"].as_array().is_some_and(|a| {
             a.iter().all(|v| {
                 fields(v, &["host"], string)
@@ -48,13 +48,13 @@ pub fn device(v: &Value) -> bool {
         && number(&v["addresses_at_micros"])
         && number(&v["last_seen_at_micros"])
         && (v["diagnostics"].is_null()
-            || diagnostics(&v["diagnostics"])
-                && (v["backend"].is_null() || v["diagnostics"]["backend"] == v["backend"]))
+            || diagnostics(&v["diagnostics"]) && v["diagnostics"]["backend"] == v["backend"])
         && (v["capabilities"].is_null()
             || fields(&v["capabilities"], &["client_version", "os"], string)
-                && v["capabilities"]["protocol"] == "xscs-management/2"
+                && v["capabilities"]["protocol"] == "xscs-management/4"
                 && member(&v["capabilities"]["backend"], &["rustdesk", "one_kvm"])
-                && (v["backend"].is_null() || v["capabilities"]["backend"] == v["backend"])
+                && v["capabilities"]["backend"] == v["backend"]
+                && v["capabilities"]["role"] == v["role"]
                 && v["capabilities"]["execution_mode"] == "embedded"
                 && v["capabilities"]["diagnostics"] == true)
 }
@@ -149,10 +149,19 @@ mod tests {
     fn one_kvm_diagnostics_use_the_kvm_version() {
         let mut value = json!({"backend":"one_kvm","execution_mode":"embedded","integration_state":"ready","rustdesk_version":null,"one_kvm_version":"0.2.8"});
         assert!(diagnostics(&value));
-        let mut instance = json!({"id":"kvm","name":"KVM","role":"controlled","backend":"one_kvm","addresses":[],"registered":true,"pairing_pending":false,"revoked":false,"client_online":true,"addresses_at_micros":null,"last_seen_at_micros":null,"diagnostics":value,"capabilities":{"protocol":"xscs-management/2","client_version":"0.2.8","backend":"one_kvm","execution_mode":"embedded","diagnostics":true,"os":"linux_armv7"}});
+        let mut instance = json!({"id":"kvm","name":"KVM","role":"controlled","backend":"one_kvm","addresses":[],"registered":true,"pairing_pending":false,"revoked":false,"client_online":true,"addresses_at_micros":null,"last_seen_at_micros":null,"diagnostics":value,"capabilities":{"protocol":"xscs-management/4","client_version":"0.2.8","backend":"one_kvm","role":"controlled","execution_mode":"embedded","diagnostics":true,"os":"linux_armv7"}});
         assert!(device(&instance));
         instance["capabilities"]["os"] = json!("linux_aarch64");
         assert!(device(&instance));
+        instance["capabilities"]["protocol"] = json!("xscs-management/2");
+        assert!(!device(&instance));
+        instance["capabilities"]["protocol"] = json!("xscs-management/4");
+        instance["capabilities"]["role"] = json!("controller");
+        assert!(!device(&instance));
+        instance["capabilities"]["role"] = json!("controlled");
+        instance["backend"] = Value::Null;
+        assert!(!device(&instance));
+        instance["backend"] = json!("one_kvm");
         instance["capabilities"]["backend"] = json!("rustdesk");
         assert!(!device(&instance));
         value["rustdesk_version"] = json!("not-rustdesk");

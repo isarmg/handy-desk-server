@@ -172,7 +172,7 @@ mod tests {
     }
     #[test]
     fn device_keeps_exact_micros_and_nullable_fields() {
-        let mut v = json!({"id":"a","name":"A","role":"controlled","addresses":[],"registered":true,"pairing_pending":false,"revoked":false,"client_online":false,"addresses_at_micros":9007199254740993i64,"last_seen_at_micros":null,"diagnostics":null,"capabilities":null});
+        let mut v = json!({"id":"a","name":"A","role":"controlled","backend":"rustdesk","addresses":[],"registered":true,"pairing_pending":false,"revoked":false,"client_online":false,"addresses_at_micros":9007199254740993i64,"last_seen_at_micros":null,"diagnostics":null,"capabilities":null});
         let d: Device = decode_validated_response(v.clone(), crate::contracts::device).unwrap();
         assert_eq!(
             d.addresses_at_micros.unwrap().as_i64(),
