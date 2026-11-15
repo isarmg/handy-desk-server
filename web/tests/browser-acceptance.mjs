@@ -31,10 +31,10 @@ try {
         id: randomUUID(), name: '原生 RustDesk 主机', role: 'controlled', backend: 'rustdesk',
         addresses: [{host: 'host.example.com', port: 21118}], addresses_at_micros: Date.now() * 1000,
         registered: true, pairing_pending: false, revoked: false, client_online: true, diagnostics,
-        capabilities: {protocol: 'xscs-management/2', client_version: '2.0.0-dev', os: 'windows_x86_64', backend: 'rustdesk', execution_mode: 'embedded', diagnostics: true},
+        capabilities: {protocol: 'xscs-management/4', client_version: '4.0.0', role: 'controlled', os: 'windows_x86_64', backend: 'rustdesk', execution_mode: 'embedded', diagnostics: true},
         last_seen_at_micros: Date.now() * 1000,
       };
-      const controller = {...device, id: randomUUID(), name: 'RustDesk 主控端', role: 'controller', addresses: [], addresses_at_micros: null};
+      const controller = {...device, id: randomUUID(), name: 'RustDesk 主控端', role: 'controller', capabilities: {...device.capabilities, role: 'controller'}, addresses: [], addresses_at_micros: null};
       const devices = [device, controller], operations = [], edges = new Set();
       const authorizations = new Map([[device.id, 'c'.repeat(36)], [controller.id, 'd'.repeat(36)]]);
       let submitted = 0, createdCount = 0, accessRevision = 0, accessWrites = 0;
