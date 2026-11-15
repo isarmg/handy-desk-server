@@ -48,3 +48,6 @@ tower = { version = "0.5.3", features = ["util"] }
 tracing = { version = "0.1.44" }
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { version = "1.27.0", features = ["serde", "v4"] }
+
+[patch.crates-io]
+sqlx-sqlite = { path = "tools/installer/support/vendor/sqlx-sqlite" }

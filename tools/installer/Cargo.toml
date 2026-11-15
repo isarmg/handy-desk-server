@@ -46,3 +46,6 @@ unsafe_code = "deny"
 [workspace]
 members = ["support"]
 resolver = "3"
+
+[patch.crates-io]
+sqlx-sqlite = { path = "support/vendor/sqlx-sqlite" }
