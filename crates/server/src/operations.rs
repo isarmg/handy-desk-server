@@ -1603,6 +1603,7 @@ mod capacity_tests {
         .await
         .unwrap();
         let capabilities = Capabilities {
+            role: xscs_protocol::InstanceRole::Controlled,
             protocol: PROTOCOL.into(),
             client_version: "test".into(),
             os: xscs_protocol::ClientOs::LinuxX86_64,

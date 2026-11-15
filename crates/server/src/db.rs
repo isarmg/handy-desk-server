@@ -97,9 +97,9 @@ impl Device {
             value
                 .validate()
                 .map_err(|error| AppError::Internal(error.into()))?;
-            if value.backend != backend {
+            if value.backend != backend || value.role != crate::access::role(self)? {
                 return Err(AppError::Internal(anyhow::anyhow!(
-                    "stored capabilities backend does not match instance"
+                    "stored capabilities identity does not match instance"
                 )));
             }
         }
@@ -335,17 +335,21 @@ async fn retire_operations_for_invalidation(
     }
     Ok(())
 }
-pub async fn resolve_pairing(pool: &SqlitePool, token: &str) -> AppResult<serde_json::Value> {
+pub async fn resolve_pairing(
+    pool: &SqlitePool,
+    token: &str,
+) -> AppResult<xscs_protocol::PairingResponse> {
     validate_authorization_code(token).map_err(|_| AppError::Unauthorized)?;
     let id: Option<String> = sqlx::query_scalar("SELECT device_id FROM devices WHERE enrollment_hash=? AND installation_id IS NULL AND revoked_at_micros IS NULL")
         .bind(token_hash(token).as_slice()).fetch_optional(pool).await?;
     let id = id.ok_or(AppError::Unauthorized)?;
     let device = get_device(pool, &id).await?;
-    let mut result = serde_json::json!({"manager_id": manager_id(pool).await?, "device_id": id, "role": crate::access::role(&device)?});
-    if device.backend()? == Backend::OneKvm {
-        result["backend"] = serde_json::json!(Backend::OneKvm);
-    }
-    Ok(result)
+    Ok(xscs_protocol::PairingResponse {
+        manager_id: manager_id(pool).await?,
+        device_id: uuid::Uuid::parse_str(&id).map_err(|error| AppError::Internal(error.into()))?,
+        role: crate::access::role(&device)?,
+        backend: device.backend()?,
+    })
 }
 pub async fn cancel_pairing(pool: &SqlitePool, id: &str, actor: &str) -> AppResult<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;

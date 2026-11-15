@@ -4,19 +4,21 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 mod access;
 pub use access::*;
+mod enrollment;
+pub use enrollment::*;
 
-pub const PROTOCOL: &str = "xscs-management/2";
+pub const PROTOCOL: &str = "xscs-management/4";
 pub const TASK_PROTOCOL: &str = "xscs-task/2";
-pub const WEBSOCKET_SUBPROTOCOL: &str = "xscs-management.v2";
+pub const WEBSOCKET_SUBPROTOCOL: &str = "xscs-management.v4";
 pub const LIVE_HEALTH_PATH: &str = "/healthz";
 pub const READY_HEALTH_PATH: &str = "/readyz";
 pub const CLIENT_NAMESPACE: &str = "/xscc";
-pub const ENROLL_PATH: &str = "/xscc/v2/enroll";
-pub const PAIRING_PATH: &str = "/xscc/v2/pairing";
-pub const IDENTITY_PATH: &str = "/xscc/v2/identity";
-pub const CONNECT_PATH: &str = "/xscc/v2/connect";
-pub const ACCESS_PATH: &str = "/xscc/v2/access";
-pub const UNBIND_PATH: &str = "/xscc/v2/unbind";
+pub const ENROLL_PATH: &str = "/xscc/v4/enroll";
+pub const PAIRING_PATH: &str = "/xscc/v4/pairing";
+pub const IDENTITY_PATH: &str = "/xscc/v4/identity";
+pub const CONNECT_PATH: &str = "/xscc/v4/connect";
+pub const ACCESS_PATH: &str = "/xscc/v4/access";
+pub const UNBIND_PATH: &str = "/xscc/v4/unbind";
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub const MAX_REPORT_BYTES: usize = MAX_MESSAGE_BYTES - 1024;
 pub const MAX_EXECUTION_SECONDS: u64 = 10;
@@ -31,7 +33,8 @@ pub fn is_valid_authorization_code(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub manager_id: Uuid,
@@ -39,13 +42,15 @@ pub struct Binding {
     pub installation_id: Uuid,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Permission {
     ReadDiagnostics,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ClientOs {
     LinuxX86_64,
@@ -63,9 +68,8 @@ impl ClientOs {
     }
 }
 
-#[derive(
-    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Backend {
     #[default]
@@ -81,25 +85,28 @@ impl Backend {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionMode {
     Embedded,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Capabilities {
     pub protocol: String,
     pub client_version: String,
     pub os: ClientOs,
     pub backend: Backend,
+    pub role: InstanceRole,
     pub execution_mode: ExecutionMode,
     pub diagnostics: bool,
 }
 impl Capabilities {
     pub fn validate(&self) -> Result<(), InvalidTask> {
-        if self.protocol != PROTOCOL || !self.diagnostics {
+        if self.protocol != PROTOCOL || !self.diagnostics || !self.os.supports_role(self.role) {
             return Err(InvalidTask);
         }
         if matches!(self.os, ClientOs::LinuxAarch64 | ClientOs::LinuxArmv7)
@@ -111,7 +118,8 @@ impl Capabilities {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum IntegrationState {
     AwaitingIntegration,
@@ -119,7 +127,8 @@ pub enum IntegrationState {
     Unavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct DiagnosticSnapshot {
     pub backend: Backend,
@@ -158,13 +167,15 @@ impl DiagnosticSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     ReadDiagnostics {},
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Task {
     pub protocol: String,
@@ -173,13 +184,15 @@ pub struct Task {
     pub permission: Permission,
     pub command: Command,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DeliveryMode {
     Execute,
     InspectOnly,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ManagerMessage {
     AccessPolicy {
@@ -199,14 +212,16 @@ pub enum ManagerMessage {
     },
     Revoked {},
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Report {
     DiagnosticsRead { snapshot: DiagnosticSnapshot },
     Rejected { reason: Rejection },
     Unknown { reason: Uncertainty },
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Rejection {
     InvalidTask,
@@ -220,20 +235,23 @@ pub enum Rejection {
     OperationAlreadyCompleted,
     RustdeskUnavailable,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Uncertainty {
     NoExecutionRecord,
     PersistenceFailure,
     ResultTooLarge,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ActiveOperation {
     pub operation_id: String,
     pub fingerprint: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ClientMessage {
     Progress {
@@ -337,7 +355,8 @@ pub fn validate_report(_command: &Command, report: &Report) -> Result<(), Invali
     }
     Ok(())
 }
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct StoredRequest {
     pub binding: Binding,
@@ -357,6 +376,7 @@ pub const COMMAND_STORAGE_CONTRACTS: &[CommandStorageContract] = &[CommandStorag
 pub fn command_storage_contract(_command: &Command) -> &'static CommandStorageContract {
     &COMMAND_STORAGE_CONTRACTS[0]
 }
+#[cfg(feature = "schema")]
 pub fn persistent_json_definitions() -> serde_json::Value {
     use serde_json::json;
     let mut capabilities =
@@ -369,5 +389,5 @@ pub fn persistent_json_definitions() -> serde_json::Value {
     json!({"snapshot":{"schema":snapshot,"rules":[],"cases":[{"name":"awaiting-integration","input":sample,"valid":true}]},
         "capabilities":{"schema":capabilities,"rules":[{"kind":"string-bytes","fields":["/client_version"],"arguments":{"minimum":1,"maximum":64}},
         {"kind":"string-trim-no-control","fields":["/client_version"],"arguments":{}}],"cases":[{"name":"embedded-rustdesk","valid":true,"input":{
-        "protocol":PROTOCOL,"client_version":"2.0.0-dev","os":"linux_x86_64","backend":"rustdesk","execution_mode":"embedded","diagnostics":true}}]}})
+        "protocol":PROTOCOL,"client_version":"2.0.0-dev","os":"linux_x86_64","backend":"rustdesk","role":"controlled","execution_mode":"embedded","diagnostics":true}}]}})
 }

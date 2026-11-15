@@ -1,11 +1,15 @@
-# 实现边界
+# 系统边界与版本 4
 
-xscs 管理 Web、控制端/被控端实例、定向控制授权、被控地址、设备绑定、凭据撤销、持久任务、审计与 SQLite。公共认证、运行目录、SQLite 和服务生命周期继续使用固定版本的 xcss。
+XSCS 是整套系统的控制平面，负责管理员认证、实例身份、定向访问授权、凭据撤销、诊断任务、结果收存和审计。XSCC 原生控制端、原生被控端及 One-KVM 共用 `crates/protocol` 定义的管理合同；客户端固定同一个完整 Git revision，不在应用中复制协议或维护客户端副本。
 
-xscc 是嵌入 RustDesk 的 Rust 库。RustDesk 提供已有 Tokio runtime、身份与受保护凭据、NativeHost、NativeJournal 和 shutdown；不存在独立客户端服务或本机 HTTPS/IPC 适配层。媒体和对等连接认证由 RustDesk 自己负责。One-KVM 是另一种被控端实现，设备和浏览器控制端分别绑定实例，原生 XSCC 控制端可按同一授权关系访问 KVM；边界见 [One-KVM 接入](one-kvm.md)。
+管理协议只接受 `xscs-management/4`、WebSocket 子协议 `xscs-management.v4` 和 `/xscc/v4/` 设备入口。Hello 必须明确声明 backend 和 role；服务端对照不可变实例记录校验。配对响应也始终返回这两项，客户端在写入新的绑定凭据前校验自己的不可变应用身份。旧管理通道没有路由或协商降级。
 
-协议唯一源码为 `crates/protocol`，当前 `xscs-management/2`、`xscs-task/2`、WSS 子协议 `xscs-management.v2`。支持 RustDesk / One-KVM backend、embedded 执行方式和 ReadDiagnostics。未接入时明确报告 awaiting_integration；测试替身不代表可用的原生集成。
+`crates/server/src/http.rs` 组装管理员 HTTP 路由；`http/clients.rs` 独立处理设备 HTTP 边界和管理长连接。`access` 维护实时授权租约，`db` 维护实例事务，`operations` 维护持久任务和最终收存凭据。设备管理连接不能代替原生远控会话的加密身份验证。媒体、输入、显示器和画质设置仍在原生会话内处理，不经过管理服务中转。
 
-硬件、编码、画质、帧率等具体设置由 RustDesk 主控端在原生会话内选择并与被控端协商，服务端不保存、修改或下发这些设置。控制授权列表不能代替原生会话的加密身份验证。
+任务的持久格式仍为 `xscs-task/2`：这里的 2 是不可变历史记录格式，不是旧远程管理通道。此次不改变任务正文、指纹或收存协议的语义，也不重新签名已有历史。
 
-数据库 schema revision 4（application_version=v4），设备保存不可变的角色与 backend、结构化诊断和被控地址，device_access 保存唯一一份控制端到被控端的定向关系。运行时不自动迁移旧状态；指纹与 metadata 精确匹配的 v3 数据库可使用[显式离线迁移工具](one-kvm.md#数据格式与升级)备份并升级，未知旧结构拒绝启动和迁移。产品 DDL 是 `schema/product.sql`，生成文件由固定 xcss schema-compose 工具生成，指纹采用 xcss 对 sqlite_schema 的规范算法。
+管理 HTTP 可以直接使用配置的监听地址（默认 `0.0.0.0:18104`）；HTTPS 可交给 Caddy 等反向代理。登录认证、同源/CSRF 检查及授权限制继续生效，不根据请求来源的网段增加访问白名单。
+
+数据库采用 schema revision 4（application_version=v4），规范 DDL 和指纹不变。升级协议前，停服并运行一次 `scripts/migrate-management-v4.py`：在维护锁和事务中创建不覆盖的私有备份，只清除旧进程的在线、能力、诊断和地址观察。账号、实例 ID、安装绑定、凭据、授权码、访问关系、任务及审计保留。运行时不会自动迁移未知库或读取旧协议能力快照。
+
+本次重构源码和候选构建不自动替换正在运行的部署。服务端和所有客户端完成同一合同的构建后，才能在一次维护窗口内成套升级。

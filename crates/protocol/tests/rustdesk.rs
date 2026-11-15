@@ -18,13 +18,15 @@ fn mobile_platforms_are_controllers_and_desktop_platforms_support_both_roles() {
 }
 #[test]
 fn accepts_only_embedded_rustdesk_and_current_contract() {
-    let valid = serde_json::json!({"protocol":PROTOCOL,"client_version":"2.0.0-dev","os":"linux_x86_64","backend":"rustdesk","execution_mode":"embedded","diagnostics":true});
+    let valid = serde_json::json!({"protocol":PROTOCOL,"client_version":"2.0.0-dev","os":"linux_x86_64","backend":"rustdesk","role":"controlled","execution_mode":"embedded","diagnostics":true});
     let caps: Capabilities = serde_json::from_value(valid.clone()).unwrap();
     assert!(caps.validate().is_ok());
     for (field, value) in [
         ("backend", serde_json::json!("sunshine")),
         ("execution_mode", serde_json::json!("standalone")),
         ("protocol", serde_json::json!("xscs-management/1")),
+        ("protocol", serde_json::json!("xscs-management/2")),
+        ("protocol", serde_json::json!("xscs-management/3")),
     ] {
         let mut invalid = valid.clone();
         invalid[field] = value;
@@ -61,6 +63,7 @@ fn readiness_requires_observed_native_version() {
 fn one_kvm_reports_its_own_version_and_preserves_rustdesk_wire_shape() {
     for os in [ClientOs::LinuxAarch64, ClientOs::LinuxArmv7] {
         let mut capabilities = Capabilities {
+            role: xscs_protocol::InstanceRole::Controlled,
             protocol: PROTOCOL.into(),
             client_version: "0.2.8-custom".into(),
             os,
@@ -91,4 +94,22 @@ fn one_kvm_reports_its_own_version_and_preserves_rustdesk_wire_shape() {
     kvm.rustdesk_version = None;
     kvm.one_kvm_version = None;
     assert!(kvm.validate().is_err());
+}
+
+#[test]
+fn current_capabilities_require_explicit_role_and_reject_mobile_host_identity() {
+    let mut value = serde_json::json!({"protocol": PROTOCOL, "client_version": "4.0.0", "os": "android_aarch64", "backend": "rustdesk", "execution_mode": "embedded", "diagnostics": true});
+    assert!(serde_json::from_value::<Capabilities>(value.clone()).is_err());
+    value["role"] = serde_json::json!("controlled");
+    assert!(
+        serde_json::from_value::<Capabilities>(value.clone())
+            .unwrap()
+            .validate()
+            .is_err()
+    );
+    value["role"] = serde_json::json!("controller");
+    serde_json::from_value::<Capabilities>(value)
+        .unwrap()
+        .validate()
+        .unwrap();
 }

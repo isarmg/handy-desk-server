@@ -1,8 +1,8 @@
-# 设备管理协议 v2
+# 设备管理协议 v4
 
-设备 HTTP/WSS 入口为 `/xscc/v2/pairing`、`/xscc/v2/enroll`、`/xscc/v2/identity`、`/xscc/v2/connect`、`/xscc/v2/access`、`/xscc/v2/unbind`。管理员业务 API 为 `/api/v1/rustdesk/`。旧设备合同、旧业务命令和非 embedded 执行方式均不接受。
+设备 HTTP/WSS 入口为 `/xscc/v4/pairing`、`/xscc/v4/enroll`、`/xscc/v4/identity`、`/xscc/v4/connect`、`/xscc/v4/access`、`/xscc/v4/unbind`。管理员业务 API 为 `/api/v1/rustdesk/`。旧设备合同、旧业务命令和非 embedded 执行方式均不接受。
 
-Hello 绑定 manager_id、device_id、installation_id；能力声明允许 backend=rustdesk 或 one_kvm、execution_mode=embedded；backend 必须与实例创建时的固定类型一致，携带客户端版本、平台与诊断能力。管理通道认证不等于 RustDesk 对等会话授权。
+Hello 绑定 manager_id、device_id、installation_id；能力声明允许 backend=rustdesk 或 one_kvm、execution_mode=embedded；backend 和 role 均为必填字段，必须与实例创建时的固定类型和角色一致，携带客户端版本、平台与诊断能力。管理通道认证不等于 RustDesk 对等会话授权。
 
 当前唯一业务命令 ReadDiagnostics 返回集成状态和所属引擎的实际版本：RustDesk 使用 rustdesk_version，One-KVM 使用 one_kvm_version，不能混填。awaiting_integration 不得携带伪造的运行身份；ready 必须有实际运行版本。配置下发、应用管理、原生对等会话配对和服务控制不属于当前管理任务合同。
 

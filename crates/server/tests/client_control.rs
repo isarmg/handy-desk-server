@@ -36,6 +36,7 @@ async fn fixture() -> (tempfile::TempDir, OperationManager, String, String) {
     .await
     .unwrap();
     let caps = Capabilities {
+        role: xscs_protocol::InstanceRole::Controlled,
         protocol: PROTOCOL.into(),
         client_version: "2.0.0-dev".into(),
         os: ClientOs::LinuxX86_64,

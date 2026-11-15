@@ -1,14 +1,17 @@
 [package]
 name = "xscs-protocol"
-version = "3.0.0"
+version = "4.0.0"
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
-license-file = "LICENSE-APACHE"
+license = "Apache-2.0"
 publish = false
 
+[features]
+default = ["schema"]
+schema = ["dep:schemars"]
+
 [dependencies]
-schemars = { version = "1.2.3", features = ["uuid1"] }
+schemars = { version = "1.2.3", features = ["uuid1"], optional = true }
 hex.workspace = true
 serde.workspace = true
 serde_json.workspace = true

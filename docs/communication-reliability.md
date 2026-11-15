@@ -1,6 +1,6 @@
 # 通信与执行恢复
 
-当前管理通道为 xscs-management/2，任务身份为 xscs-task/2。只读诊断是唯一可投递业务。
+当前管理通道为 xscs-management/4，任务身份为 xscs-task/2。只读诊断是唯一可投递业务。
 
 Server 使用 xcss 持久任务与审计，设备串行领取。任务从创建起最多等待 15 分钟，宿主诊断执行最多 10 秒。浏览器退出不取消已接受任务，重试使用原 Idempotency-Key。
 

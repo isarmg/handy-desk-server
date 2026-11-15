@@ -39,7 +39,6 @@ pub struct Device {
     pub id: String,
     pub name: String,
     pub role: DeviceRole,
-    #[serde(default)]
     pub backend: DeviceBackend,
     pub addresses: Vec<Address>,
     pub registered: bool,

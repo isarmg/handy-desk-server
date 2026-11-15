@@ -5,7 +5,7 @@
 - [控制授权、角色与地址](access-control.md)
 - [One-KVM 类型、授权与升级边界](one-kvm.md)
 - [架构](architecture.md)
-- [设备协议 v2](client-management-v2.md)
+- [设备协议 v4](client-management-v4.md)
 - [通信与执行恢复](communication-reliability.md)
 - [RustDesk 稳定后的接入](rustdesk-integration.md)
 - [开发验证](development.md)

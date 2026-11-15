@@ -20,7 +20,7 @@ async fn close_workers(pool: &sqlx::SqlitePool) {
 }
 
 #[tokio::test]
-async fn offline_v3_migration_keeps_native_credentials_grants_tasks_and_audit() {
+async fn offline_management_upgrade_keeps_native_credentials_grants_tasks_and_audit() {
     let directory = tempfile::tempdir().unwrap();
     let database = directory.path().join("xscs.sqlite3");
     let url = format!("sqlite://{}", database.display());
@@ -61,6 +61,7 @@ async fn offline_v3_migration_keeps_native_credentials_grants_tasks_and_audit() 
     .await
     .unwrap();
     let capabilities = Capabilities {
+        role: xscs_protocol::InstanceRole::Controlled,
         protocol: PROTOCOL.into(),
         client_version: "migration-fixture".into(),
         os: ClientOs::LinuxX86_64,
@@ -103,24 +104,17 @@ async fn offline_v3_migration_keeps_native_credentials_grants_tasks_and_audit() 
     drop(manager);
 
     let product = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let downgrade = r#"
-import sqlite3,sys
-from pathlib import Path
-schema=sqlite3.connect(':memory:');schema.executescript(Path(sys.argv[2]).read_text())
-table=schema.execute("SELECT sql FROM sqlite_schema WHERE type='table' AND name='devices'").fetchone()[0]
-triggers=schema.execute("SELECT sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='devices'").fetchall()
-con=sqlite3.connect(sys.argv[1]);con.execute('PRAGMA foreign_keys=OFF');con.execute('BEGIN IMMEDIATE')
-columns=','.join('"'+r[1]+'"' for r in con.execute('PRAGMA table_info(devices)') if r[1]!='backend')
-con.execute('CREATE TEMP TABLE retained_devices AS SELECT '+columns+' FROM devices');con.execute('DROP TABLE devices');con.execute(table)
-con.execute('INSERT INTO devices('+columns+') SELECT '+columns+' FROM retained_devices')
-for (sql,) in triggers:con.execute(sql)
-con.execute("UPDATE product_metadata SET application_version='v3',schema_revision=3,schema_sha256='06af04920d4709289c0194f2d9c972dec19a703495bef08d06e3b94b6ee3c676'")
+    let prepare_previous = r#"
+import sqlite3,sys,json
+con=sqlite3.connect(sys.argv[1])
+for identifier,encoded in con.execute("SELECT device_id,capabilities_json FROM devices WHERE capabilities_json IS NOT NULL").fetchall():
+    value=json.loads(encoded);value['protocol']='xscs-management/2';value.pop('role')
+    con.execute("UPDATE devices SET capabilities_json=? WHERE device_id=?",(json.dumps(value),identifier))
 con.commit();con.execute('PRAGMA wal_checkpoint(TRUNCATE)');con.close()
 "#;
     let prepared = Command::new("python3")
-        .args(["-I", "-c", downgrade])
+        .args(["-I", "-c", prepare_previous])
         .arg(&database)
-        .arg(product.join("schema/legacy/v3.sql"))
         .output()
         .unwrap();
     assert!(
@@ -128,11 +122,17 @@ con.commit();con.execute('PRAGMA wal_checkpoint(TRUNCATE)');con.close()
         "{}",
         String::from_utf8_lossy(&prepared.stderr)
     );
-    assert!(xscs::database_schema::open_existing(&url).await.is_err());
-    let backup = directory.path().join("v3-backup.sqlite3");
+    let stale = xscs::database_schema::open_existing(&url).await.unwrap();
+    assert!(
+        db::require_current_runtime_state(&stale, &secrets)
+            .await
+            .is_err()
+    );
+    close_workers(&stale).await;
+    let backup = directory.path().join("before-management-v4.sqlite3");
     let migration = Command::new("python3")
         .arg("-I")
-        .arg(product.join("scripts/migrate-v3-v4.py"))
+        .arg(product.join("scripts/migrate-management-v4.py"))
         .arg("--database")
         .arg(&database)
         .arg("--backup")

@@ -8,7 +8,8 @@ pub const MAX_HOST_ADDRESSES: usize = 4;
 pub const ACCESS_LEASE_MS: u64 = 30_000;
 
 /// Pair-specific proof key, delivered only on the authenticated management channel.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(transparent)]
 pub struct SessionKey(String);
 impl SessionKey {
@@ -31,7 +32,8 @@ impl std::fmt::Debug for SessionKey {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum InstanceRole {
     Controller,
@@ -46,7 +48,8 @@ impl InstanceRole {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct HostAddress {
     /// Canonical IP literal (IPv6 without brackets) or lowercase ASCII DNS name.
@@ -95,7 +98,8 @@ pub fn validate_addresses(addresses: &[HostAddress]) -> Result<(), InvalidTask> 
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AccessPeer {
     pub binding: Binding,
@@ -106,7 +110,8 @@ pub struct AccessPeer {
     pub addresses: Vec<HostAddress>,
     pub session_key: SessionKey,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct AccessPolicy {
     pub binding: Binding,

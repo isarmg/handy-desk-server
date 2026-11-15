@@ -80,8 +80,11 @@ async fn native_and_browser_controllers_share_explicit_kvm_host_authorization() 
     .unwrap();
     assert_eq!(host.device.backend, Backend::OneKvm);
     assert_eq!(
-        db::resolve_pairing(&pool, &host.token).await.unwrap()["backend"],
-        "one_kvm"
+        db::resolve_pairing(&pool, &host.token)
+            .await
+            .unwrap()
+            .backend,
+        Backend::OneKvm
     );
     let host_token = db::random_token();
     db::enroll(
@@ -107,7 +110,8 @@ async fn native_and_browser_controllers_share_explicit_kvm_host_authorization() 
         .await
         .unwrap();
         let pairing = db::resolve_pairing(&pool, &ticket.token).await.unwrap();
-        assert_eq!(pairing.get("backend").is_some(), backend == Backend::OneKvm);
+        assert_eq!(pairing.backend, backend);
+        assert_eq!(pairing.role, InstanceRole::Controller);
         let credential = db::random_token();
         db::enroll(
             &pool,
