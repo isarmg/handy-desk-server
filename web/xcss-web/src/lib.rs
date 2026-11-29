@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use xcss_web::component::{component_props_builder, component_view};
-pub mod common;
+mod common;
 mod contracts;
 mod models;
 mod select;
