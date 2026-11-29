@@ -288,7 +288,10 @@ pub fn Select(
                         expand.run(());
                     }
                 })
-                .on(xcss_web::ev::blur, move |_| close.run(false))
+                .on(xcss_web::ev::blur, move |_| {
+                    // Removing the focused trigger can blur it after its owner is disposed.
+                    let _ = close.try_run(false);
+                })
                 .on(
                     xcss_web::ev::keydown,
                     move |event: web_sys::KeyboardEvent| {

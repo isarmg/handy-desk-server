@@ -450,13 +450,23 @@ try {
       await screenshot('workspace-mobile');
       await page.setViewportSize({width: 1440, height: 1000});
 
-      await page.getByRole('button', {name: '新建实例', exact: true}).click();
+      const createTrigger = page.getByRole('button', {name: '新建实例', exact: true});
+      await createTrigger.click();
       const createPanel = page.getByRole('region', {name: '新建实例', exact: true});
+      const newRole = createPanel.getByRole('combobox', {name: '新实例角色', exact: true});
+      await newRole.focus();
+      await newRole.press('Enter');
+      await expect(newRole).toHaveAttribute('aria-expanded', 'true');
+      // Cancel without moving focus so removing the focused Select triggers native blur.
+      await createPanel.getByRole('button', {name: '取消', exact: true}).evaluate(button => button.click());
+      await expect(createPanel).toHaveCount(0);
+      assert.deepEqual(errors, []);
+
+      await createTrigger.click();
       const create = createPanel.getByRole('button', {name: '创建实例并生成密码', exact: true});
       const newName = createPanel.getByLabel('实例名称', {exact: true});
       await expect(create).toBeDisabled();
       await newName.fill('新增控制端');
-      const newRole = createPanel.getByRole('combobox', {name: '新实例角色', exact: true});
       const roleBox=await newRole.boundingBox(), nameBox=await newName.boundingBox();
       assert.ok(Math.abs(roleBox.height-36)<0.25 && Math.abs(nameBox.height-36)<0.25);
       assert.ok(Math.abs(roleBox.y-nameBox.y)<0.5 && Math.abs(roleBox.y+roleBox.height-nameBox.y-nameBox.height)<0.5, 'create role and name share top/bottom edges');
