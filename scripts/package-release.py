@@ -164,7 +164,7 @@ def main()->None:
         created_archive=False
         created_checksum=False
         try:
-            with archive.open("xb") as destination,staged_archive.open("rb") as source:
+            with staged_archive.open("rb") as source, archive.open("xb") as destination:
                 created_archive=True
                 shutil.copyfileobj(source,destination);destination.flush();os.fsync(destination.fileno())
             with checksum.open("x") as destination:
