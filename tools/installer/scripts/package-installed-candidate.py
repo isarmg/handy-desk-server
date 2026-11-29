@@ -8,6 +8,7 @@ package contract; this entry point binds their inputs to the exact CI build.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import gzip
 import hashlib
 import importlib.util
@@ -139,6 +140,30 @@ def write(path, value, mode=0o644):
     path.chmod(mode)
 
 
+@contextmanager
+def candidate_workspace(output):
+    output.mkdir(mode=0o700)
+    temporary = None
+    created = []
+    try:
+        temporary = tempfile.TemporaryDirectory(prefix='.candidate-', dir=output)
+        yield Path(temporary.name), created
+        temporary.cleanup()
+    except BaseException as error:
+        cleanup = [path.unlink for path in reversed(created)]
+        if temporary is not None:
+            cleanup.append(temporary.cleanup)
+        cleanup.append(output.rmdir)
+        for remove in cleanup:
+            try:
+                remove()
+            except FileNotFoundError:
+                pass
+            except OSError as cleanup_error:
+                error.add_note(f'candidate output cleanup failed: {cleanup_error}')
+        raise
+
+
 def build_candidate(product, source, binary, metadata, output, *, installer=ROOT):
     if product not in PRODUCTS:
         raise ValueError('unsupported candidate product or companion requirement')
@@ -156,9 +181,7 @@ def build_candidate(product, source, binary, metadata, output, *, installer=ROOT
     digest, identity = validate_build(binary, materials, product, version, revision)
     epoch = int(git(source, 'show', '-s', '--format=%ct', revision))
     name = f'{product}-{version}-linux-x86_64'
-    output.mkdir(mode=0o700)
-    with tempfile.TemporaryDirectory(prefix='.candidate-', dir=output) as temporary:
-        work = Path(temporary)
+    with candidate_workspace(output) as (work, created):
         stage = work / name
         inputs = work / 'metadata'
         for relative, value in materials.items():
@@ -205,8 +228,10 @@ def build_candidate(product, source, binary, metadata, output, *, installer=ROOT
         verify_checkout(source, revision)
         verify_checkout(installer, pin)
         archive = output / f'{name}.tar.gz'
-        with archive.open('xb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=epoch) as compressed:
-            with tarfile.open(fileobj=compressed, mode='w', format=tarfile.PAX_FORMAT) as tar:
+        with archive.open('xb') as raw:
+            created.append(archive)
+            with (gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=epoch) as compressed,
+                  tarfile.open(fileobj=compressed, mode='w', format=tarfile.PAX_FORMAT) as tar):
                 for path in [stage, *sorted(stage.rglob('*'))]:
                     entry = tar.gettarinfo(str(path), arcname=str(path.relative_to(work)))
                     entry.uid = entry.gid = 0
@@ -217,7 +242,12 @@ def build_candidate(product, source, binary, metadata, output, *, installer=ROOT
                             tar.addfile(entry, stream)
                     else:
                         tar.addfile(entry)
-        write(output / 'SHA256SUMS', f'{binary_digest(archive)}  {archive.name}\n'.encode('ascii'))
+        checksum = output / 'SHA256SUMS'
+        contents = f'{binary_digest(archive)}  {archive.name}\n'.encode('ascii')
+        with checksum.open('xb') as stream:
+            created.append(checksum)
+            stream.write(contents)
+        checksum.chmod(0o644)
     return archive
 
 
