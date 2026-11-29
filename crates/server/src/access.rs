@@ -100,12 +100,13 @@ pub async fn replace_rules(
         return Err(AppError::BadRequest("授权对端不能重复或包含自身".into()));
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let own: Device = sqlx::query_as("SELECT * FROM devices WHERE device_id=?")
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::NotFound("实例不存在".into()))?;
-    if own.revoked_at_micros.is_some() {
+    let (own_role, revoked_at): (String, Option<i64>) =
+        sqlx::query_as("SELECT role,revoked_at_micros FROM devices WHERE device_id=?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("实例不存在".into()))?;
+    if revoked_at.is_some() {
         return Err(AppError::Conflict("已撤销实例不能设置授权".into()));
     }
     if rules_in(&mut tx, id).await?.revision != request.expected_revision {
@@ -113,30 +114,27 @@ pub async fn replace_rules(
             "授权已被其他页面修改，请重新读取后保存".into(),
         ));
     }
-    let own_role = role(&own)?;
+    let own_role = stored_role(&own_role)?;
     sqlx::query("DELETE FROM device_access WHERE controller_id=? OR controlled_id=?")
         .bind(id)
         .bind(id)
         .execute(&mut *tx)
         .await?;
     for peer_id in &request.peer_ids {
-        let peer: Device = sqlx::query_as("SELECT * FROM devices WHERE device_id=?")
-            .bind(peer_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| AppError::BadRequest("授权对端不存在".into()))?;
-        if role(&peer)? == own_role || peer.revoked_at_micros.is_some() {
+        let (peer_role, revoked_at, count): (String, Option<i64>, i64) = sqlx::query_as(
+            "SELECT d.role,d.revoked_at_micros,(SELECT COUNT(*) FROM device_access a \
+             WHERE a.controller_id=d.device_id OR a.controlled_id=d.device_id) \
+             FROM devices d WHERE d.device_id=?",
+        )
+        .bind(peer_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::BadRequest("授权对端不存在".into()))?;
+        if stored_role(&peer_role)? == own_role || revoked_at.is_some() {
             return Err(AppError::BadRequest(
                 "只能授权未撤销且角色相反的实例".into(),
             ));
         }
-        let count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM device_access WHERE controller_id=? OR controlled_id=?",
-        )
-        .bind(peer_id)
-        .bind(peer_id)
-        .fetch_one(&mut *tx)
-        .await?;
         if count >= MAX_ACCESS_PEERS as i64 {
             return Err(AppError::Conflict("对端授权数量已达上限".into()));
         }

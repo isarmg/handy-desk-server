@@ -250,6 +250,23 @@ async fn directed_permissions_are_one_relation_and_updates_are_atomic() {
 }
 
 #[tokio::test]
+async fn access_rule_updates_do_not_read_unrelated_diagnostics() {
+    let (_dir, pool) = fixture().await;
+    let (controller, _) = create(&pool, InstanceRole::Controller, "Controller", false).await;
+    let (host, _) = create(&pool, InstanceRole::Controlled, "Host", false).await;
+    sqlx::query("UPDATE devices SET diagnostics_json=X'FF' WHERE device_id IN (?,?)")
+        .bind(&controller)
+        .bind(&host)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(db::list_devices(&pool).await.is_err());
+
+    let updated = replace(&pool, &controller, &[&host]).await.unwrap();
+    assert_eq!(updated.peer_ids, [host]);
+}
+
+#[tokio::test]
 async fn clients_get_only_bound_allowed_peers_and_fresh_host_addresses() {
     let (_dir, pool) = fixture().await;
     let (controller, token) = create(&pool, InstanceRole::Controller, "Controller", true).await;
