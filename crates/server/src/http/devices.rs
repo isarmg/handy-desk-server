@@ -153,7 +153,10 @@ async fn revoke_device(
     Extension(actor): Extension<InternalIdentity>,
     ContractPath(id): ContractPath<String>,
 ) -> AppResult<StatusCode> {
-    db::revoke(&state.pool, &id, &actor.subject).await?;
+    let affected = db::revoke_with_affected_devices(&state.pool, &id, &actor.subject).await?;
+    for device_id in affected {
+        state.operations.wake_for_device(&device_id).notify_one();
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 async fn delete_device(

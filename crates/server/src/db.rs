@@ -413,14 +413,44 @@ pub async fn rename(pool: &SqlitePool, id: &str, name: &str, actor: &str) -> App
     get_device(pool, id).await?.view(now_micros()?)
 }
 pub async fn revoke(pool: &SqlitePool, id: &str, actor: &str) -> AppResult<()> {
+    revoke_with_affected_devices(pool, id, actor)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn revoke_with_affected_devices(
+    pool: &SqlitePool,
+    id: &str,
+    actor: &str,
+) -> AppResult<Vec<String>> {
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // Collect IDs before the update because the account relation excludes revoked devices.
+    let affected = sqlx::query_scalar(accounts::account_access_sql!(
+        ", revoke_target AS ( \
+             SELECT d.device_id,d.role,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) AS account_managed \
+             FROM devices d WHERE d.device_id=?1 AND d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL \
+         ) \
+         SELECT device_id FROM revoke_target \
+         UNION SELECT p.device_id FROM revoke_target t \
+         JOIN device_access a ON a.controller_id=t.device_id OR a.controlled_id=t.device_id \
+         JOIN devices p ON p.device_id=CASE WHEN a.controller_id=t.device_id THEN a.controlled_id ELSE a.controller_id END \
+         WHERE NOT t.account_managed AND p.revoked_at_micros IS NULL AND p.installation_id IS NOT NULL \
+           AND NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=p.device_id) \
+         UNION SELECT controlled_id FROM account_device_access WHERE controller_id=?1 \
+           AND EXISTS(SELECT 1 FROM revoke_target WHERE account_managed AND role='controller') \
+         UNION SELECT controller_id FROM account_device_access WHERE controlled_id=?1 \
+           AND EXISTS(SELECT 1 FROM revoke_target WHERE account_managed AND role='controlled')"
+    ))
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
     if sqlx::query("UPDATE devices SET revoked_at_micros=?,credential_hash=NULL,enrollment_hash=NULL,session_id=NULL,updated_at_micros=? WHERE device_id=?")
         .bind(now).bind(now).bind(id).execute(&mut *tx).await?.rows_affected()!=1 { return Err(AppError::NotFound("设备不存在".into())); }
     retire_operations_for_invalidation(&mut tx, id, now, "device_revoked").await?;
     audit(&mut tx, "device.revoke", id, actor, None).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(affected)
 }
 pub async fn delete_device(pool: &SqlitePool, id: &str, actor: &str) -> AppResult<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;

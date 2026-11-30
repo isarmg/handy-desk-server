@@ -515,12 +515,10 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     );
 }
 
-#[tokio::test]
-async fn admin_device_access_wakes_only_changed_policy_consumers() {
-    use futures_util::FutureExt;
-    use xscs_protocol::InstanceRole;
-
-    let state = test_state().await;
+async fn test_device_administrator(
+    state: &WorkerState,
+    app: &Router,
+) -> impl Fn(Method, &str) -> axum::http::request::Builder {
     crate::test_support::seed_administrator(
         &state.administrator_service,
         "admin",
@@ -529,7 +527,6 @@ async fn admin_device_access_wakes_only_changed_policy_consumers() {
     )
     .await
     .unwrap();
-    let app = router(state.clone(), test_runtime()).unwrap();
     let login = app
         .clone()
         .oneshot(
@@ -555,8 +552,27 @@ async fn admin_device_access_wakes_only_changed_policy_consumers() {
         .to_owned();
     let body: Value =
         serde_json::from_slice(&login.into_body().collect().await.unwrap().to_bytes()).unwrap();
-    let csrf = body["csrf_token"].as_str().unwrap();
+    let csrf = body["csrf_token"].as_str().unwrap().to_owned();
+    move |method, path| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::COOKIE, cookie.as_str())
+            .header(header::HOST, "localhost")
+            .header(header::ORIGIN, "http://localhost")
+            .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+            .header(xcss::admin_auth::CSRF_HEADER, csrf.as_str())
+    }
+}
 
+#[tokio::test]
+async fn admin_device_access_wakes_only_changed_policy_consumers() {
+    use futures_util::FutureExt;
+    use xscs_protocol::InstanceRole;
+
+    let state = test_state().await;
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let admin = test_device_administrator(&state, &app).await;
     let mut ids = Vec::new();
     for (name, role) in [
         ("Controller", InstanceRole::Controller),
@@ -579,13 +595,8 @@ async fn admin_device_access_wakes_only_changed_policy_consumers() {
     let path = format!("/api/v1/rustdesk/devices/{controller}/access");
     let replace = |peers: &[&str], revision: &str| {
         app.clone().oneshot(
-            Request::put(path.as_str())
-                .header(header::COOKIE, cookie.as_str())
+            admin(Method::PUT, path.as_str())
                 .header(header::CONTENT_TYPE, "application/json")
-                .header(header::HOST, "localhost")
-                .header(header::ORIGIN, "http://localhost")
-                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
-                .header(xcss::admin_auth::CSRF_HEADER, csrf)
                 .body(Body::from(
                     serde_json::json!({"peer_ids": peers, "expected_revision": revision})
                         .to_string(),
@@ -627,6 +638,197 @@ async fn admin_device_access_wakes_only_changed_policy_consumers() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(take_wakes(), [true, true, false, true, false]);
+}
+
+#[tokio::test]
+async fn admin_device_revoke_wakes_the_target_and_current_policy_peers() {
+    use crate::{access, db::accounts};
+    use futures_util::FutureExt;
+    use std::collections::{BTreeMap, BTreeSet};
+    use xscs_protocol::InstanceRole::{Controlled, Controller};
+
+    let state = test_state().await;
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let admin = test_device_administrator(&state, &app).await;
+    let mut owners = BTreeMap::new();
+    for username in ["owner", "recipient"] {
+        let (status, response) = request(
+            &app,
+            Method::POST,
+            "/api/v1/account/register",
+            None,
+            Some(serde_json::json!({"username": username, "password": "long account password"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{response}");
+        let owner = accounts::password_record(&state.pool, username)
+            .await
+            .unwrap()
+            .unwrap();
+        owners.insert(username, owner.account_id);
+    }
+    let mut devices = BTreeMap::new();
+    for (name, owner, role) in [
+        ("Manual controller", None, Controller),
+        ("Manual host", None, Controlled),
+        ("Second manual host", None, Controlled),
+        ("Owner controller", Some("owner"), Controller),
+        ("Shared host", Some("owner"), Controlled),
+        ("Second shared host", Some("owner"), Controlled),
+        ("Owner private host", Some("owner"), Controlled),
+        ("Recipient controller", Some("recipient"), Controller),
+        ("Recipient own host", Some("recipient"), Controlled),
+    ] {
+        let token = db::random_token();
+        let installation_id = uuid::Uuid::new_v4();
+        let binding = if let Some(owner) = owner {
+            accounts::enroll(
+                &state.pool,
+                &state.secrets,
+                &owners[owner],
+                accounts::Enrollment {
+                    installation_id,
+                    name,
+                    role,
+                    credential: &token,
+                },
+            )
+            .await
+            .unwrap()
+        } else {
+            let ticket = db::create_device(&state.pool, &state.secrets, name, role, "admin")
+                .await
+                .unwrap();
+            db::enroll(
+                &state.pool,
+                &ticket.device.id,
+                installation_id,
+                &ticket.token,
+                &token,
+            )
+            .await
+            .unwrap()
+        };
+        devices.insert(name, (binding.device_id, token));
+    }
+    let id = |name: &str| devices[name].0;
+    let token = |name: &str| devices[name].1.as_str();
+    let manual = id("Manual controller").to_string();
+    access::replace_rules(
+        &state.pool,
+        &manual,
+        access::UpdateAccessRules {
+            peer_ids: ["Manual host", "Second manual host"]
+                .map(|name| id(name).to_string())
+                .to_vec(),
+            expected_revision: access::rules(&state.pool, &manual).await.unwrap().revision,
+        },
+        "admin",
+    )
+    .await
+    .unwrap();
+    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    accounts::replace_grants(
+        &mut tx,
+        &owners["owner"],
+        "recipient",
+        vec![id("Shared host"), id("Second shared host")],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let wakes = devices
+        .values()
+        .map(|(id, _)| (*id, state.operations.wake_for_device(&id.to_string())))
+        .collect::<Vec<_>>();
+    let take_wakes = || {
+        wakes
+            .iter()
+            .filter_map(|(id, wake)| wake.notified().now_or_never().map(|_| *id))
+            .collect::<BTreeSet<_>>()
+    };
+    let revoke = |id| {
+        let path = format!("/api/v1/rustdesk/devices/{id}/revoke");
+        app.clone()
+            .oneshot(admin(Method::POST, &path).body(Body::empty()).unwrap())
+    };
+    sqlx::query(
+        "CREATE TEMP TRIGGER reject_revoke_audit BEFORE INSERT ON audit_logs \
+         WHEN NEW.action='device.revoke' BEGIN SELECT RAISE(ABORT,'fixture rollback'); END",
+    )
+    .execute(&state.pool)
+    .await
+    .unwrap();
+    let rolled_back = revoke(id("Manual host")).await.unwrap();
+    assert_eq!(rolled_back.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(take_wakes().is_empty());
+    sqlx::query("DROP TRIGGER reject_revoke_audit")
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    for (target, peers) in [
+        ("Manual host", &["Manual controller"][..]),
+        ("Manual controller", &["Second manual host"][..]),
+        (
+            "Shared host",
+            &["Owner controller", "Recipient controller"][..],
+        ),
+        (
+            "Recipient controller",
+            &["Second shared host", "Recipient own host"][..],
+        ),
+    ] {
+        let before = policy(&app, token(target)).await;
+        let expected: BTreeSet<_> = peers.iter().map(|name| id(name)).collect();
+        assert_eq!(
+            before
+                .peers
+                .into_iter()
+                .map(|peer| peer.binding.device_id)
+                .collect::<BTreeSet<_>>(),
+            expected
+        );
+
+        let response = revoke(id(target)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            take_wakes(),
+            expected
+                .into_iter()
+                .chain([id(target)])
+                .collect::<BTreeSet<_>>()
+        );
+        assert_eq!(
+            request(
+                &app,
+                Method::GET,
+                xscs_protocol::ACCESS_PATH,
+                Some(token(target)),
+                None
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
+        for peer in peers {
+            assert!(
+                !policy(&app, token(peer))
+                    .await
+                    .peers
+                    .iter()
+                    .any(|peer| peer.binding.device_id == id(target))
+            );
+        }
+    }
+    for (id, expected) in [
+        (id("Shared host"), StatusCode::NO_CONTENT),
+        (uuid::Uuid::new_v4(), StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(revoke(id).await.unwrap().status(), expected);
+        assert!(take_wakes().is_empty());
+    }
 }
 
 #[tokio::test]
