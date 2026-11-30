@@ -24,9 +24,10 @@ def api(request, path, method='GET', body=None, csrf=None):
 
 def exercise(request, session, sensitive, require):
     csrf = session['csrf_token']
-    ticket = api(request, '/api/v1/rustdesk/devices', 'POST', {'name': 'Original lifecycle device', 'role': 'controlled'}, csrf)
+    provision = {'name': 'Original lifecycle device', 'role': 'controlled', 'backend': 'rustdesk'}
+    ticket = api(request, '/api/v1/rustdesk/devices', 'POST', provision, csrf)
     device = ticket['device']
-    require(device['name'] == 'Original lifecycle device', 'Device creation differs')
+    require(all(device[key] == value for key, value in provision.items()), 'Device creation differs')
     path = '/api/v1/rustdesk/devices/' + device['id']
     renamed = api(request, path, 'PATCH', {'name': 'Renamed lifecycle device'}, csrf)
     require(renamed['name'] == 'Renamed lifecycle device', 'Device rename differs')

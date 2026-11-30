@@ -38,7 +38,7 @@ class AdapterContract(unittest.TestCase):
         self.assertEqual(config, {'development': False, 'bind': '127.0.0.1:12345'})
 
     def test_business_and_persisted_session_contract(self):
-        device = {'id': 'id-1', 'name': 'Original lifecycle device'}
+        device = {'id': 'id-1', 'name': 'Original lifecycle device', 'role': 'controlled', 'backend': 'rustdesk'}
         authorization = {}
         calls = []
         session = {'csrf_token': 'csrf', 'authenticated': True, 'user_id': 'admin-id'}
@@ -55,7 +55,9 @@ class AdapterContract(unittest.TestCase):
                     authorization.update(data)
                 result = authorization
             elif method == 'POST':
-                self.assertEqual(data['role'], 'controlled')
+                self.assertEqual(data, {
+                    'name': 'Original lifecycle device', 'role': 'controlled', 'backend': 'rustdesk',
+                })
                 result = {'device': device}
             elif method == 'PATCH':
                 device.update(data)
