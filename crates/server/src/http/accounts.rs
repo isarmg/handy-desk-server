@@ -247,8 +247,13 @@ async fn replace_grants(
     }
     let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await?;
     let account = accounts::session(&mut tx, &token).await?;
-    accounts::replace_grants(&mut tx, &account.account_id, &recipient, value.device_ids).await?;
+    let affected =
+        accounts::replace_grants(&mut tx, &account.account_id, &recipient, value.device_ids)
+            .await?;
     tx.commit().await?;
+    for device_id in affected {
+        state.operations.wake_for_device(&device_id).notify_one();
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

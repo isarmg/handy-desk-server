@@ -5,6 +5,7 @@ use super::{
 use crate::{AppError, AppResult, crypto::SecretBox, model::DeviceView};
 use serde::Serialize;
 use sqlx::{Sqlite, SqlitePool, Transaction};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 use xscs_protocol::{Binding, InstanceRole, MAX_ACCESS_PEERS};
 
@@ -364,7 +365,7 @@ pub(crate) async fn replace_grants(
     account_id: &str,
     recipient: &str,
     device_ids: Vec<Uuid>,
-) -> AppResult<()> {
+) -> AppResult<BTreeSet<String>> {
     let recipient_id: String =
         sqlx::query_scalar("SELECT account_id FROM accounts WHERE username=?")
             .bind(recipient)
@@ -374,14 +375,16 @@ pub(crate) async fn replace_grants(
     if account_id == recipient_id {
         return Err(AppError::BadRequest("同一账号的设备已允许互访".into()));
     }
-    sqlx::query(
+    let mut affected: BTreeSet<String> = sqlx::query_scalar::<_, String>(
         "DELETE FROM account_device_grants WHERE recipient_id=? AND device_id IN \
-         (SELECT device_id FROM account_devices WHERE account_id=?)",
+         (SELECT device_id FROM account_devices WHERE account_id=?) RETURNING device_id",
     )
     .bind(&recipient_id)
     .bind(account_id)
-    .execute(&mut **tx)
-    .await?;
+    .fetch_all(&mut **tx)
+    .await?
+    .into_iter()
+    .collect();
     for device_id in device_ids {
         let device_id = device_id.to_string();
         let changed = sqlx::query(
@@ -411,6 +414,20 @@ pub(crate) async fn replace_grants(
             )));
         }
         check_peer_capacity(tx, &device_id, InstanceRole::Controlled).await?;
+        if !affected.remove(&device_id) {
+            affected.insert(device_id);
+        }
+    }
+    if !affected.is_empty() {
+        let controllers = sqlx::query_scalar::<_, String>(
+            "SELECT d.device_id FROM account_devices a JOIN devices d USING(device_id) \
+             WHERE a.account_id=? AND d.role='controller' \
+             AND d.installation_id IS NOT NULL AND d.revoked_at_micros IS NULL",
+        )
+        .bind(&recipient_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        affected.extend(controllers);
     }
     audit(
         tx,
@@ -420,5 +437,5 @@ pub(crate) async fn replace_grants(
         None,
     )
     .await?;
-    Ok(())
+    Ok(affected)
 }

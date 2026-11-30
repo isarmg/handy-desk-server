@@ -277,6 +277,7 @@ async fn policy(app: &Router, token: &str) -> xscs_protocol::AccessPolicy {
 
 #[tokio::test]
 async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
+    use futures_util::FutureExt;
     use serde_json::json;
 
     async fn enroll(app: &Router, username: &str, role: &str) -> (String, String) {
@@ -310,7 +311,8 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
         (binding["device_id"].as_str().unwrap().into(), token)
     }
 
-    let app = test_router().await;
+    let state = test_state().await;
+    let app = router(state.clone(), test_runtime()).unwrap();
     for username in ["alice", "bob"] {
         let (status, account) = request(
             &app,
@@ -367,6 +369,22 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
             .any(|entry| entry["id"] == bob_controller)
     );
 
+    let observed = [
+        (&host, true),
+        (&bob_controller, true),
+        (&private_host, false),
+        (&alice_controller, false),
+    ]
+    .map(|(id, affected)| (id, state.operations.wake_for_device(id), affected));
+    let expect_wakes = |changed| {
+        for (id, wake, affected) in &observed {
+            assert_eq!(
+                wake.notified().now_or_never().is_some(),
+                changed && *affected,
+                "unexpected policy wake for {id}"
+            );
+        }
+    };
     let path = "/api/v1/account/grants/bob";
     let unauthorized = request(
         &app,
@@ -377,6 +395,7 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     )
     .await;
     assert_eq!(unauthorized.0, StatusCode::UNAUTHORIZED);
+    expect_wakes(false);
     let shared = request(
         &app,
         Method::PUT,
@@ -386,6 +405,17 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     )
     .await;
     assert_eq!(shared.0, StatusCode::NO_CONTENT);
+    expect_wakes(true);
+    let unchanged = request(
+        &app,
+        Method::PUT,
+        path,
+        Some(session_token),
+        Some(json!({"device_ids": [host]})),
+    )
+    .await;
+    assert_eq!(unchanged.0, StatusCode::NO_CONTENT);
+    expect_wakes(false);
     let invalid = request(
         &app,
         Method::PUT,
@@ -395,6 +425,7 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     )
     .await;
     assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
+    expect_wakes(false);
     let (status, grants) = request(
         &app,
         Method::GET,
@@ -458,6 +489,7 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
     )
     .await;
     assert_eq!(removed.0, StatusCode::NO_CONTENT);
+    expect_wakes(true);
     assert!(policy(&app, &bob_controller_token).await.peers.is_empty());
     assert_eq!(policy(&app, &host_token).await.peers.len(), 1);
     let logout = request(
