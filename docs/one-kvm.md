@@ -1,6 +1,6 @@
 # One-KVM 实例接入
 
-One-KVM 是 XSCC 被控端的一种实现。XSCS 管理实例身份、授权关系和只读诊断；视频、HID、ATX、虚拟媒体和串流参数继续由 One-KVM 设备执行。管理服务不下发硬件配置或控制任务。
+One-KVM 是 Handy Desk 被控端的一种实现。Handy Desk Server 管理实例身份、授权关系和只读诊断；视频、HID、ATX、虚拟媒体和串流参数继续由 One-KVM 设备执行。管理服务不下发硬件配置或控制任务。
 
 ## 实例与授权码
 
@@ -8,31 +8,31 @@ One-KVM 是 XSCC 被控端的一种实现。XSCS 管理实例身份、授权关�
 
 | 用途 | role | backend |
 | --- | --- | --- |
-| 现有 XSCC 原生控制端或原生被控端 | `controller` / `controlled` | `rustdesk` |
+| 现有 Handy Desk 原生控制端或原生被控端 | `controller` / `controlled` | `rustdesk` |
 | One-KVM 设备 | `controlled` | `one_kvm` |
 | One-KVM 浏览器控制端 | `controller` | `one_kvm` |
 
 管理员使用 `POST /api/v1/rustdesk/devices` 创建配对实例，例如 `{"name":"机房 KVM","role":"controlled","backend":"one_kvm"}`。`role` 和 `backend` 必填且创建后固定。更换类型时创建新实例。
 
-原生 XSCC 控制端和 One-KVM 浏览器控制端都通过同一授权编辑器获得允许连接的 One-KVM 实例。授权要求角色相反，不要求 backend 相同；授权默认拒绝，列表仍只包含已绑定对端。服务端不把 KVM 类型作为绕过原生证明、密码或授权检查的许可。
+原生 Handy Desk 控制端和 One-KVM 浏览器控制端都通过同一授权编辑器获得允许连接的 One-KVM 实例。授权要求角色相反，不要求 backend 相同；授权默认拒绝，列表仍只包含已绑定对端。服务端不把 KVM 类型作为绕过原生证明、密码或授权检查的许可。
 
 浏览器分别绑定控制端实例，KVM 后台绑定被控端实例。One-KVM 后端持有管理凭据并维护 HTTPS/WSS；浏览器只使用同源应用会话，不直接访问拒绝 Origin/cookie 的设备管理接口。初始化、HTTP 会话与流式连接的具体权限边界由 One-KVM 实现和验收。
 
 ## 当前设备合同
 
-One-KVM 与原生 XSCC 统一使用管理 v4。每个进程在创建管理 owner 时明确自己的 backend 和 role；Hello、配对响应的 backend/role 都必须存在且匹配实例。原生应用不能消费 KVM 绑定码，KVM 浏览器控制端也不能消费原生应用的绑定码。授权后的跨 backend 访问关系继续支持，不通过错误绑定来实现跨类型访问。
+One-KVM 与原生 Handy Desk 统一使用管理 v4。每个进程在创建管理 owner 时明确自己的 backend 和 role；Hello、配对响应的 backend/role 都必须存在且匹配实例。原生应用不能消费 KVM 绑定码，KVM 浏览器控制端也不能消费原生应用的绑定码。授权后的跨 backend 访问关系继续支持，不通过错误绑定来实现跨类型访问。
 
-One-KVM 管理 owner 复用 XSCC 的管理客户端、受保护存储、恢复事务、最终收存和租约检查。浏览器只得到应用会话 cookie 与 CSRF 标记，不得到管理凭据或会话配对密钥。设备诊断使用 `one_kvm_version`，原生应用使用 `rustdesk_version`。
+One-KVM 管理 owner 复用 Handy Desk 的管理客户端、受保护存储、恢复事务、最终收存和租约检查。浏览器只得到应用会话 cookie 与 CSRF 标记，不得到管理凭据或会话配对密钥。设备诊断使用 `one_kvm_version`，原生应用使用 `rustdesk_version`。
 
 ## 安装
 
-服务端使用 schema revision 6。创建新的 XSCS 安装根后，在管理员工作区创建配对实例并为 One-KVM 绑定。[服务部署](operations.md) · [One-KVM 原生与浏览器操作](https://github.com/isarmg/xscc/blob/main/one-kvm/docs/managed-kvm-operations.md)
+服务端使用 schema revision 6。创建新的 Handy Desk Server 安装根后，在管理员工作区创建配对实例并为 One-KVM 绑定。[服务部署](operations.md) · [One-KVM 原生与浏览器操作](https://github.com/isarmg/handy-desk/blob/main/one-kvm/docs/managed-kvm-operations.md)
 
 ## 验证边界
 
 协议测试覆盖设备身份、版本和平台，授权测试覆盖原生及浏览器控制端的配对权限和撤权。回环 WebSocket 测试覆盖 One-KVM 的 Hello、地址更新和实时撤权。
 
-管理服务测试不替代 One-KVM 的采集、HID、BIOS 画面、ATX、虚拟媒体、原生 XSCC 音视频或物理设备验收。
+管理服务测试不替代 One-KVM 的采集、HID、BIOS 画面、ATX、虚拟媒体、原生 Handy Desk 音视频或物理设备验收。
 
 ## 历史验证（2026-10-26，schema v4）
 

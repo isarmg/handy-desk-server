@@ -14,7 +14,7 @@ npm --prefix web run build
 npm --prefix web run dev
 ```
 
-Vite 将开发网页的 `/api` 请求代理到 `http://127.0.0.1:18104`。指定 `XSCS_WEB_API_ORIGIN` 可连接其他开发服务实例。正式服务由 Axum 提供嵌入的 Web 资源。[Web 资源与发行校验](web-release.md)
+Vite 将开发网页的 `/api` 请求代理到 `http://127.0.0.1:18104`。指定 `HANDY_DESK_SERVER_WEB_API_ORIGIN` 可连接其他开发服务实例。正式服务由 Axum 提供嵌入的 Web 资源。[Web 资源与发行校验](web-release.md)
 
 ## 浏览器验收
 

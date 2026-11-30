@@ -22,7 +22,7 @@ def sha(value):
 
 class ProductSourceTests(unittest.TestCase):
     def setUp(self):
-        temporary=tempfile.TemporaryDirectory(prefix='xscs-local-source-')
+        temporary=tempfile.TemporaryDirectory(prefix='handy-desk-server-local-source-')
         self.addCleanup(temporary.cleanup)
         self.source=Path(temporary.name)/'source'
         self.web=self.source/'web'
@@ -47,16 +47,16 @@ class ProductSourceTests(unittest.TestCase):
         stage=self.source.parent/'stage'
         (stage/'bin').mkdir(parents=True)
         payload=b'opaque compiled Server fixture'
-        (stage/'bin/xscs').write_bytes(payload)
+        (stage/'bin/handy-desk-server').write_bytes(payload)
         modules={'modules':[{'path':self.owner+'/startup.js','sha256':sha(self.files['startup.js']),
                             'files':['app.js'],'imports':[]}]}
         def target(names):
-            return [{'path':'bin/xscs','sha256':sha(payload),'archive_entry':None}]
+            return [{'path':'bin/handy-desk-server','sha256':sha(payload),'archive_entry':None}]
         with mock.patch.object(frontend_receipt,'download',side_effect=AssertionError('unexpected network dependency')):
             components,_=frontend_receipt.rendered_components(self.source,self.web,stage,modules,{'app.js':'1'*64},target)
         component=components[0]
         imported=(self.directory/'SOURCE.json').read_bytes()
-        self.assertEqual(component['source'],{'url':'https://raw.githubusercontent.com/isarmg/xscs/'+self.revision+
+        self.assertEqual(component['source'],{'url':'https://raw.githubusercontent.com/isarmg/handy-desk-server/'+self.revision+
             '/web/'+self.owner+'/SOURCE.json','sha256':sha(imported)})
         self.assertEqual((stage/component['licenses'][0]['path']).read_bytes(),self.files['LICENSE'])
         self.assertEqual((stage/'share/build-inputs/frontend/imports/xcss-web-SOURCE.json').read_bytes(),imported)
@@ -84,7 +84,7 @@ class ProductSourceTests(unittest.TestCase):
         adapter=self.source/'scripts/adapter.py'
         adapter.parent.mkdir()
         marker=self.source.parent/'adapter-executed'
-        adapter.write_text("PRODUCT='xscs'\nACCOUNT='isarmg-xscs'\nSERVICES=('xscs.service',)\n"+
+        adapter.write_text("PRODUCT='handy-desk-server'\nACCOUNT='isarmg-handy-desk-server'\nSERVICES=('handy-desk-server.service',)\n"+
             "from pathlib import Path\nPath("+repr(str(marker))+").touch()\n")
         subprocess.run(['git','-C',str(self.source),'add','.'],check=True)
         subprocess.run(['git','-C',str(self.source),'-c','user.name=Owned fixture','-c',
@@ -101,7 +101,7 @@ class ProductSourceTests(unittest.TestCase):
             spec.loader.exec_module(module)
             return module
         current=load(harness)
-        self.assertEqual(current.load_adapter(adapter,revision).PRODUCT,'xscs')
+        self.assertEqual(current.load_adapter(adapter,revision).PRODUCT,'handy-desk-server')
         self.assertTrue(marker.exists())
         marker.unlink()
         adapter.write_text(adapter.read_text()+'# uncommitted source\n')
@@ -143,12 +143,12 @@ class EmbeddedFrontendReceiptTests(unittest.TestCase):
                     'format': 'web-assets-v1', 'files': [{**record, 'size': len(payload)}],
                 }))
                 with self.assertRaisesRegex(ValueError, error):
-                    frontend_receipt.generate(source, stage, metadata, 'bin/xscs')
+                    frontend_receipt.generate(source, stage, metadata, 'bin/handy-desk-server')
 
 
 class RuntimeSourceCacheTests(unittest.TestCase):
     def setUp(self):
-        temporary=tempfile.TemporaryDirectory(prefix='xscs-runtime-cache-')
+        temporary=tempfile.TemporaryDirectory(prefix='handy-desk-server-runtime-cache-')
         self.addCleanup(temporary.cleanup)
         self.cache=Path(temporary.name)
         self.payload=b'original pinned distribution fixture'

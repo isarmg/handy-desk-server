@@ -1,5 +1,5 @@
 export const deviceRole = device => device.role === 'controller' ? '控制端' : '被控端';
-export const deviceBackend = device => device.backend === 'one_kvm' ? 'One-KVM' : 'XSCC';
+export const deviceBackend = device => device.backend === 'one_kvm' ? 'One-KVM' : 'Handy Desk';
 const statusLabel = device => device.revoked ? '已撤销' : device.client_online ? '在线' : device.registered ? '离线' : '待绑定';
 const hostPort = ({ host, port }) => `${host.includes(':') ? `[${host}]` : host}:${port}`;
 export const dateFromMicros = value => value === null ? '—' : dateLabel(value / 1000);

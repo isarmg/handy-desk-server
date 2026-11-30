@@ -20,10 +20,10 @@ class PackageBoundaryTests(unittest.TestCase):
         workspace=tomllib.loads((root/"Cargo.toml").read_text())
         version=workspace["workspace"]["package"]["version"]
         self.assertRegex(version,r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
-        self.assertEqual(workspace["workspace"]["dependencies"]["xscs-protocol"]["version"],"="+version)
+        self.assertEqual(workspace["workspace"]["dependencies"]["device-management-protocol"]["version"],"="+version)
         self.assertEqual(tomllib.loads((root/"crates/protocol/Cargo.toml").read_text())["package"]["version"],version)
         packages=tomllib.loads((root/"Cargo.lock").read_text())["package"]
-        for name in ("xscs","xscs-protocol"):
+        for name in ("handy-desk-server","device-management-protocol"):
             self.assertEqual([item["version"] for item in packages if item["name"]==name],[version])
         release=json.loads((root/"release.json").read_text())
         web=json.loads((root/"web/package.json").read_text())
@@ -31,6 +31,11 @@ class PackageBoundaryTests(unittest.TestCase):
         for actual in (release["version"],web["version"],lock["version"],lock["packages"][""]["version"]):
             self.assertEqual(actual,version)
         schema=(root/"crates/server/src/database_definition.rs").read_text()
+        self.assertEqual(release["application"],module.PRODUCT)
+        self.assertEqual(release["application"],re.search(r'APPLICATION: &str = "([^"]+)";',schema)[1])
+        self.assertEqual(release["manifest_format"],f"{module.PRODUCT}-release-v1")
+        self.assertEqual(workspace["workspace"]["package"]["repository"],
+                         f"https://github.com/isarmg/{module.PRODUCT}")
         self.assertEqual(release["schema_revision"],int(re.search(r"SCHEMA_REVISION: i64 = (\d+);",schema)[1]))
         self.assertEqual(release["schema_sha256"],re.search(r'SCHEMA_SHA256: &str = "([0-9a-f]{64})";',schema)[1])
 

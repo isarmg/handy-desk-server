@@ -207,7 +207,7 @@ class Packages:
             raise ValueError('runtime import original license is empty')
         package={key:sbom.text(package[key]) for key in ('name','version','license')}
         self.vendors[path]={**package,'archive_files':{name:name for name in files}}
-        url='https://raw.githubusercontent.com/isarmg/xscs/'+revision+'/'+relative+'/SOURCE.json'
+        url='https://raw.githubusercontent.com/isarmg/handy-desk-server/'+revision+'/'+relative+'/SOURCE.json'
         self.loaded[path]={'package':package,'files':files,'kind':'product',
             'source':{'url':url,'sha256':hashlib.sha256(imported).hexdigest()},
             'import_record':{'path':relative+'/SOURCE.json','bytes':imported}}

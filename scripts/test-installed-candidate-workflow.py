@@ -26,8 +26,8 @@ class CandidateWorkflow(unittest.TestCase):
                         'cargo check --locked --target x86_64-unknown-linux-gnu --workspace --all-targets',
                         'cargo clippy --locked --target x86_64-unknown-linux-gnu --workspace --all-targets -- -D warnings',
                         'cargo test --locked --target x86_64-unknown-linux-gnu --workspace -- --test-threads=2',
-                        'cargo test --locked -p xscs-protocol',
-                        'cargo clippy --locked -p xscs-protocol --all-targets -- -D warnings',
+                        'cargo test --locked -p device-management-protocol',
+                        'cargo clippy --locked -p device-management-protocol --all-targets -- -D warnings',
                         'npx playwright install --with-deps chromium firefox', 'npm run test:browser',
                         'python3 -I -B scripts/test-package-boundary.py',
                         'python3 -I -B scripts/test-installed-lifecycle-adapter.py'):
@@ -40,7 +40,7 @@ class CandidateWorkflow(unittest.TestCase):
         self.assertIn('XSSI_BUILD_METADATA_DIR: ${{ runner.temp }}/install-metadata', INSTALLED)
         self.assertIn('XSSI_FRONTEND_METADATA_FILE: ${{ runner.temp }}/install-metadata/frontend.json', INSTALLED)
         self.assertIn('scripts/package-installed-candidate.sh', INSTALLED)
-        self.assertIn('"$CARGO_TARGET_DIR/$SERVER_TARGET/release/xscs"', INSTALLED)
+        self.assertIn('"$CARGO_TARGET_DIR/$SERVER_TARGET/release/handy-desk-server"', INSTALLED)
         self.assertIn('installer="$GITHUB_WORKSPACE/tools/installer"', INSTALLED)
         self.assertNotIn('git -C "$installer" fetch', INSTALLED)
         self.assertIn('python3 -I -B "$installer/tests/installed_lifecycle.py"', INSTALLED)
@@ -57,7 +57,7 @@ class CandidateWorkflow(unittest.TestCase):
             self.assertIn("'web/vite.config.js'", lane)
             self.assertIn("'tools/installer/**'", lane)
             self.assertIn('fingerprint', lane)
-            self.assertIn('cargo clean --package xscs', lane)
+            self.assertIn('cargo clean --package handy-desk-server', lane)
             self.assertNotIn('restore-keys:', lane)
             self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", lane)
             self.assertIn('steps.' + cache + '.outputs.cache-primary-key', lane)
@@ -122,7 +122,7 @@ class CandidateWorkflow(unittest.TestCase):
         candidate = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(candidate)
         revision = '1' * 40
-        identity = {'product': 'xscs', 'version': '4.0.0', 'source_revision': revision,
+        identity = {'product': 'handy-desk-server', 'version': '4.0.0', 'source_revision': revision,
                     'target': candidate.TARGET}
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -136,7 +136,7 @@ class CandidateWorkflow(unittest.TestCase):
                 path.parent.mkdir(exist_ok=True)
                 shutil.copyfile(ROOT / relative, path)
             (source / 'Cargo.toml').write_text('[workspace.package]\nversion = "4.0.0"\n')
-            binary = root / 'xscs'
+            binary = root / 'handy-desk-server'
             binary.write_bytes(b'candidate server fixture')
             binary.with_suffix('.xssi-web-build.json').write_text(json.dumps({
                 'format': 'xssi-web-build-receipt-v1', 'identity': identity,
@@ -144,13 +144,13 @@ class CandidateWorkflow(unittest.TestCase):
             }))
             metadata = root / 'metadata'
             (metadata / 'contracts').mkdir(parents=True)
-            for name in ('xscs-schema.json', 'xscs-state-contract.json', 'xscs-web-assets.json',
+            for name in ('handy-desk-server-schema.json', 'handy-desk-server-state-contract.json', 'handy-desk-server-web-assets.json',
                          'contracts/install.json', 'frontend.json'):
                 (metadata / name).write_text('{}')
-            (metadata / 'xscs-identity.json').write_text(json.dumps(identity))
+            (metadata / 'handy-desk-server-identity.json').write_text(json.dumps(identity))
 
             def build(output):
-                return candidate.build_candidate('xscs', source, binary, metadata, output, installer=installer)
+                return candidate.build_candidate('handy-desk-server', source, binary, metadata, output, installer=installer)
 
             output = root / 'output'
             with (patch.object(candidate, 'git', side_effect=lambda _, command, *args: '0' if command == 'show' else revision),

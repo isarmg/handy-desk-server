@@ -31,7 +31,7 @@ function CreateDevice({ session, onExpired, onCreated, onCancel }) {
           <option value="controlled">被控端</option><option value="controller">控制端</option>
         </select></label>
         <label>实例类型<select value={backend} disabled={busy} onChange={event => setBackend(event.target.value)}>
-          <option value="rustdesk">XSCC</option><option value="one_kvm">One-KVM</option>
+          <option value="rustdesk">Handy Desk</option><option value="one_kvm">One-KVM</option>
         </select></label>
       </div>
       <div className="actions"><button className="primary" disabled={busy || !name.trim()}>创建实例并生成密码</button>

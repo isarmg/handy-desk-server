@@ -2,14 +2,14 @@
 
 用户通过网页注册远控账号，在各原生应用中登录。服务端为本地安装登记设备角色及凭据。同一账号的控制端可访问该账号的在线被控设备。设备所属账号可在网页「访问设置」为其他账号逐台共享或撤销被控设备。
 
-XSCS 管理身份、绑定、控制关系、连接地址和只读诊断。应用与被控端在各自的串流会话中选择媒体和硬件参数。
+Handy Desk Server 管理身份、绑定、控制关系、连接地址和只读诊断。应用与被控端在各自的串流会话中选择媒体和硬件参数。
 
 ## 账号 API
 
 - `POST /api/v1/account/register` 和 `POST /api/v1/account/login` 接受 `username`、`password`。登录返回 `username` 和供账号 API 使用的 Bearer `token`。
 - `GET /api/v1/account` 读取当前登录账号，`GET /api/v1/account/devices` 列出其设备，`GET /api/v1/account/grants` 列出它共享给其他账号的设备。
 - `PUT /api/v1/account/grants/{username}` 接受 `device_ids`，原子替换该账号可访问的被控设备。提交空数组可撤销对此账号的全部共享。
-- `POST /api/v1/account/logout` 结束网页会话。原生应用通过 [`POST /xscc/v4/account/enroll`](client-management-v4.md) 登记本机设备。
+- `POST /api/v1/account/logout` 结束网页会话。原生应用通过 [`POST /device-management/v4/account/enroll`](client-management-v4.md) 登记本机设备。
 
 ## 管理员 API
 
@@ -31,17 +31,17 @@ host 是规范 IPv4、无方括号的规范 IPv6，或小写 ASCII DNS 名（国
 
 ## 设备授权列表
 
-`GET /xscc/v4/access` 使用绑定后的 Bearer 管理凭据，返回自己的 `binding`、`role`、`valid_for_ms:30000` 和 `peers`。每个 peer 含完整 `binding`（manager/device/installation）、名称、相反角色、online、addresses 和 `session_key`；控制端获取获准控制的被控端，被控端获取获准接入的控制端。仅返回直接授权关系，不返回全局设备清单、管理凭据或授权码；响应 no-store，不接受浏览器 Origin/cookie。
+`GET /device-management/v4/access` 使用绑定后的 Bearer 管理凭据，返回自己的 `binding`、`role`、`valid_for_ms:30000` 和 `peers`。每个 peer 含完整 `binding`（manager/device/installation）、名称、相反角色、online、addresses 和 `session_key`；控制端获取获准控制的被控端，被控端获取获准接入的控制端。仅返回直接授权关系，不返回全局设备清单、管理凭据或授权码；响应 no-store，不接受浏览器 Origin/cookie。
 
 现有 WSS 在 Hello 后及每 5 秒发送 `{"type":"access_policy","policy":{...}}`，因此在线实例无需重连即可看到关系、绑定、名称、地址和在线状态变化。删除、撤销或凭据更换会使旧客户端失效；其他客户端下次刷新会移除无效对端。HTTP 和 WSS 返回同一份数据库快照。
 
-xscc 暴露 `ManagerConnection::access_policy()` watch 接收器。宿主每次使用观察时调用 `AccessObservation::policy()` 或 `permits(&authenticated_binding)`；使用单调时间检查 30 秒租约，断线、撤销或正常退出立即清空观察。宿主即使保留旧观察副本也不能越过租约。正常网络下策略变更在下一次 5 秒刷新传播；断线不能继续信任历史列表。
+原生管理库暴露 `ManagerConnection::access_policy()` watch 接收器。宿主每次使用观察时调用 `AccessObservation::policy()` 或 `permits(&authenticated_binding)`；使用单调时间检查 30 秒租约，断线、撤销或正常退出立即清空观察。宿主即使保留旧观察副本也不能越过租约。正常网络下策略变更在下一次 5 秒刷新传播；断线不能继续信任历史列表。
 
 `session_key` 是仅向关系两侧通过认证管理通道下发的 256-bit 实例对证明密钥，由独立 HKDF 域派生，绑定双方完整安装身份及凭据摘要。同一关系两侧得到相同密钥，不同对端、安装或凭据代际不同；凭据轮换会使旧会话证明失效。它不是管理凭据，不允许持久化、写入日志或转发给 GUI。Web 实例与授权管理接口不包含此密钥，协议 Debug 输出自动隐藏它。
 
 原生会话在加密直接传输之后，用该密钥对双方实例绑定、角色方向、双方随机挑战和实际传输主机公钥做 HMAC-SHA-256 双向证明，不能仅信任来源 IP、实例名或自报 UUID。连接期间持续核对最新授权和密钥代际，管理连接断开、租约过期或关系撤销时关闭已有会话。编码和硬件设置仍由主控端在会话中选择。
 
-`POST /xscc/v4/unbind` 使用客户端自身 Bearer 凭据，原子清除本次绑定、凭据、连接和观察，并终结旧代际任务。账号设备可用账号密码重新登录，管理员创建的配对实例可用实例授权码重新绑定。
+`POST /device-management/v4/unbind` 使用客户端自身 Bearer 凭据，原子清除本次绑定、凭据、连接和观察，并终结旧代际任务。账号设备可用账号密码重新登录，管理员创建的配对实例可用实例授权码重新绑定。
 
 ## 安装
 
