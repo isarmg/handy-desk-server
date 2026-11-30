@@ -87,6 +87,27 @@ fn runtime_rejects_removed_administrative_and_release_commands() {
     }
 }
 #[test]
+fn runtime_reports_the_first_invalid_file_setting_before_environment_overrides() {
+    let (_temp, root, config) = fixture();
+    fs::write(
+        &config,
+        br#"{"log_level":"not-a-log-level","data_dir":"relative-state"}"#,
+    )
+    .unwrap();
+    let output = Command::new(BINARY)
+        .env_clear()
+        .env("XSCS_LOG_LEVEL", "info")
+        .arg("--root")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "xscs could not start: configuration InvalidValue at /log_level (File)\n"
+    );
+}
+#[test]
 fn runtime_rejects_uninitialized_state_without_creating_installation_state() {
     let (_temp, root, _config) = fixture();
     private(&root.join("state"));
