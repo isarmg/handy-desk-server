@@ -1,6 +1,6 @@
 # XSCS 发行包
 
-本包运行主体为 Linux x86_64 GNU `xscs`，业务代码与管理 Web 嵌入同一可执行文件。运行入口为 `bin/xscs --root ROOT`，必须使用已完成安装的物理绝对目录，不能仅复制程序后让它自动建立管理员或数据库。
+本包运行主体为 Linux x86_64 GNU `xscs`，包含嵌入的 React 管理网页。部署 schema revision 5 时，使用安装工具准备新的物理绝对目录 ROOT，再通过 `bin/xscs --root ROOT` 启动。
 
 执行前核对外层归档 SHA-256、`share/package.json`、`share/package.sha256` 和包内文件清单。载荷含当前配置/数据材料、独立辅助程序、原始许可证、SBOM 及统一服务模板，来源由本次源码和构建记录绑定；不要求发行签名私钥或公钥。
 

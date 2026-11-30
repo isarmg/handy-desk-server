@@ -33,10 +33,11 @@ pub async fn initialize_empty(pool: &SqlitePool) -> anyhow::Result<()> {
     xcss::platform_db::initialize_current_platform_metadata(&mut tx, "server-control-plane", now)
         .await?;
     let fingerprint = xcss::sqlite::schema_fingerprint(&mut *tx).await?;
+    let identity = xscs::database_schema::current_schema_identity();
     sqlx::query(xcss::schema_identity::PRODUCT_METADATA_INSERT_SQL)
         .bind(PRODUCT)
-        .bind("v4")
-        .bind(4i64)
+        .bind(identity.application_version)
+        .bind(xscs::database_schema::SCHEMA_REVISION)
         .bind(fingerprint)
         .execute(&mut *tx)
         .await?;

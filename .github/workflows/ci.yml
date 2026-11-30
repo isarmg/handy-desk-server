@@ -79,7 +79,6 @@ jobs:
           python3 -m py_compile scripts/package-release.py scripts/installed-lifecycle-adapter.py
           bash -n scripts/package-installed-candidate.sh
           python3 -I -B scripts/test-package-boundary.py
-          python3 -I -B scripts/test-migrate-management-v4.py
           python3 -I -B -m unittest discover -s tools/installer/tests -p test_product_sources.py -v
           cargo test --locked --manifest-path tools/installer/Cargo.toml --target x86_64-unknown-linux-gnu -p xscs-install-support --lib -- --test-threads=2
           python3 -I -B scripts/test-installed-lifecycle-adapter.py
@@ -108,7 +107,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/git/db
             target
-          key: xscs-source-rust-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-x86_64-unknown-linux-gnu-${{ steps.source_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/rust-web.toml', 'web/vendor/**', 'web/xcss-web/vendor/**', 'web/xcss-web/Cargo.lock', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
+          key: xscs-source-rust-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-x86_64-unknown-linux-gnu-${{ steps.source_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
       - name: Recompile first-party checks from the current checkout
         run: |
           cargo clean --package xscs --package xscs-protocol
@@ -137,15 +136,9 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - name: Install frontend dependencies
         working-directory: web
-        run: |
-          npm ci
-          npm run check:xcss
-      - name: Install pinned browser Rust tools
-        run: |
-          rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
-          cargo +1.99.0 install wasm-bindgen-cli --version 0.2.129 --locked
+        run: npm ci
       - name: Prepare embedded browser assets
-        run: cargo +1.99.0 run --quiet --locked --manifest-path tools/web-build/Cargo.toml -- server --product-root . --config xcss-web-build.json --mode development --web-only
+        run: npm --prefix web run build
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Check the Server target
@@ -158,13 +151,10 @@ jobs:
         run: |
           cargo test --locked -p xscs-protocol
           cargo clippy --locked -p xscs-protocol --all-targets -- -D warnings
-      - name: Validate browser Rust source and contracts
+      - name: Validate the embedded Web receipt builder
         run: |
           cargo +1.99.0 fmt --manifest-path tools/web-build/Cargo.toml -- --check
           cargo +1.99.0 clippy --manifest-path tools/web-build/Cargo.toml --locked --all-targets -- -D warnings
-          cargo +1.99.0 fmt --manifest-path web/xcss-web/Cargo.toml -- --check
-          cargo +1.99.0 clippy --manifest-path web/xcss-web/Cargo.toml --target wasm32-unknown-unknown --all-targets --locked -- -D warnings
-          cargo +1.99.0 test --manifest-path web/xcss-web/Cargo.toml --locked
           cargo +1.99.0 test --locked --manifest-path tools/web-build/Cargo.toml
       - name: Install browser acceptance engines
         working-directory: web
@@ -172,9 +162,6 @@ jobs:
       - name: Verify instance and remote management UI
         working-directory: web
         run: npm run test:browser
-      - name: Verify startup failure visibility and explicit reload
-        working-directory: web
-        run: npm run test:startup
       - name: Save successful source validation Cargo dependencies
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.source_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
@@ -242,7 +229,7 @@ jobs:
             ~/.cargo/git/db
             target
           # No fallback keys. Only a successful main push saves this cache.
-          key: xscs-installed-release-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-${{ env.SERVER_TARGET }}-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/rust-web.toml', 'web/vendor/**', 'web/xcss-web/vendor/**', 'web/xcss-web/Cargo.lock', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
+          key: xscs-installed-release-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.99.0-${{ env.SERVER_TARGET }}-${{ steps.release_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
       - name: Discard cached first-party candidate products
         run: |
           cargo clean --package xscs --release --target "$SERVER_TARGET"
@@ -283,10 +270,6 @@ jobs:
         with:
           path: ${{ runner.temp }}/install-inventory-tools
           key: ${{ steps.inventory_cache.outputs.cache-primary-key }}
-      - name: Install pinned browser Rust tools
-        run: |
-          rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy --target wasm32-unknown-unknown
-          cargo +1.99.0 install wasm-bindgen-cli --version 0.2.129 --locked
       - name: Build the source-bound release Server once
         id: release_binary
         env:
@@ -307,8 +290,8 @@ jobs:
             ~/.cargo/git/db
             target
           key: ${{ steps.release_cache.outputs.cache-primary-key }}
-      - name: Audit locked browser Rust dependencies
-        run: cargo audit --file web/xcss-web/Cargo.lock --deny yanked
+      - name: Audit locked browser runtime dependencies
+        run: npm --prefix web audit --omit=dev
       - name: Package the exact release binary with real helper and audits
         id: package_candidate
         run: |

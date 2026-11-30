@@ -1,4 +1,4 @@
-//! Source-bound native server builds without a JavaScript launcher.
+//! Source-bound native server builds with verified Vite assets.
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -104,7 +104,7 @@ fn path(root: &Path, relative: &str, allow_root: bool) -> Result<PathBuf> {
     Ok(root.join(relative))
 }
 
-fn read(file: &Path, maximum: u64) -> Result<Vec<u8>> {
+fn read(file: &Path, maximum: u64, single_link: bool) -> Result<Vec<u8>> {
     crate::inventory::physical(file)?;
     let before = fs::symlink_metadata(file)?;
     ensure!(
@@ -121,7 +121,14 @@ fn read(file: &Path, maximum: u64) -> Result<Vec<u8>> {
             opened.ino() == before.ino() && opened.dev() == before.dev(),
             "Build artifact changed while opening"
         );
+        ensure!(
+            !single_link || opened.nlink() == 1,
+            "Hard linked Web asset is forbidden: {}",
+            file.display()
+        );
     }
+    #[cfg(not(unix))]
+    let _ = single_link;
     let mut bytes = Vec::with_capacity(usize::try_from(before.len())?);
     (&mut handle).take(maximum + 1).read_to_end(&mut bytes)?;
     let after = handle.metadata()?;
@@ -171,7 +178,11 @@ fn capture(command: &mut Command, maximum: usize) -> Result<Vec<u8>> {
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8(capture(
-        Command::new("git").args(args).current_dir(root),
+        Command::new("git")
+            .args(args)
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .current_dir(root),
         4 * 1024 * 1024,
     )?)?
     .trim()
@@ -185,7 +196,7 @@ fn verify_assets(inventory: &Inventory, dist: &Path, binary: &[u8]) -> Result<()
             && inventory.files.len() <= 16384,
         "Invalid compiled Web inventory"
     );
-    let mut actual: BTreeSet<_> = crate::inventory::files(dist)?.into_keys().collect();
+    let mut actual: BTreeSet<_> = crate::inventory::walk(dist)?.into_iter().collect();
     let mut previous = "";
     for asset in &inventory.files {
         ensure!(
@@ -193,11 +204,11 @@ fn verify_assets(inventory: &Inventory, dist: &Path, binary: &[u8]) -> Result<()
             "Invalid compiled asset entry"
         );
         let source = path(dist, &asset.path, false)?;
-        let bytes = read(&source, 256 * 1024 * 1024)?;
+        let bytes = read(&source, 32 * 1024 * 1024, true)?;
         ensure!(
             bytes.len() as u64 == asset.size
                 && digest(&bytes) == asset.sha256
-                && actual.remove(&asset.path),
+                && actual.remove(&source),
             "Compiled Web bytes differ: {}",
             asset.path
         );
@@ -217,7 +228,7 @@ fn verify_assets(inventory: &Inventory, dist: &Path, binary: &[u8]) -> Result<()
 
 /// Verify an existing receipt without running the candidate executable.
 pub fn verify(binary: &Path, dist: &Path, receipt_file: &Path) -> Result<()> {
-    let encoded = read(receipt_file, 16 * 1024 * 1024)?;
+    let encoded = read(receipt_file, 16 * 1024 * 1024, false)?;
     let receipt: Receipt = serde_json::from_slice(&encoded)?;
     ensure!(
         serde_json::to_vec(&receipt)? == encoded && receipt.format == "xssi-web-build-receipt-v1",
@@ -238,7 +249,7 @@ pub fn verify(binary: &Path, dist: &Path, receipt_file: &Path) -> Result<()> {
         "Receipt metadata digest mismatch"
     );
     validate_identity(&receipt.identity)?;
-    let bytes = read(binary, 1024 * 1024 * 1024)?;
+    let bytes = read(binary, 1024 * 1024 * 1024, false)?;
     ensure!(
         digest(&bytes) == receipt.binary_sha256
             && memchr::memmem::find(&bytes, &inventory).is_some()
@@ -267,6 +278,37 @@ fn validate_identity(identity: &Identity) -> Result<()> {
     Ok(())
 }
 
+fn verify_release_source(root: &Path, requested_revision: Option<&str>) -> Result<String> {
+    let repository = Path::new(&git(root, &["rev-parse", "--show-toplevel"])?).canonicalize()?;
+    let subtree = root
+        .strip_prefix(&repository)
+        .context("Product escapes its Git checkout")?;
+    let current = git(&repository, &["rev-parse", "HEAD"])?;
+    ensure!(
+        revision(&current) && requested_revision.is_none_or(|value| value == current),
+        "Requested release source differs from HEAD"
+    );
+    if !subtree.as_os_str().is_empty() {
+        let subtree = crate::inventory::relative(subtree)?;
+        ensure!(
+            git(
+                &repository,
+                &["cat-file", "-t", &format!("{current}:{subtree}")]
+            )? == "tree",
+            "Product must be a committed Git subtree"
+        );
+    }
+    ensure!(
+        git(
+            &repository,
+            &["status", "--porcelain=v1", "--untracked-files=all"]
+        )?
+        .is_empty(),
+        "Release requires clean source"
+    );
+    Ok(current)
+}
+
 /// Build frontend and backend, then bind the exact emitted resources to the executable.
 pub fn build(
     options: &crate::Options,
@@ -290,12 +332,13 @@ pub fn build(
     );
     let root = &options.root;
     let config_file = path(root, config_path.unwrap_or("xcss-web-build.json"), false)?;
-    let config: Config = serde_json::from_slice(&read(&config_file, 64 * 1024)?)?;
+    let config: Config = serde_json::from_slice(&read(&config_file, 64 * 1024, false)?)?;
     ensure!(
         config.format == 1
             && name(&config.rust.package)
             && name(&config.rust.binary)
-            && !config.web.script.is_empty(),
+            && !config.web.script.is_empty()
+            && config.web.dist == "dist",
         "Invalid Server build declaration"
     );
     let variable = &config.rust.source_revision_env;
@@ -309,27 +352,9 @@ pub fn build(
     let web = path(root, &config.web.directory, true)?;
     let manifest = path(root, &config.rust.manifest, false)?;
     let default_dist = path(&web, &config.web.dist, false)?;
-    let selected = crate::Options {
-        dist: Some(options.dist.clone().unwrap_or(default_dist)),
-        ..options.clone()
-    };
-    let dist = crate::distribution(&selected)?;
+    let dist = crate::distribution(root, options.dist.as_deref().unwrap_or(&default_dist))?;
     let source = if mode == "release" {
-        ensure!(
-            Path::new(&git(root, &["rev-parse", "--show-toplevel"])?).canonicalize()?
-                == root.canonicalize()?,
-            "Release requires its own checkout"
-        );
-        let current = git(root, &["rev-parse", "HEAD"])?;
-        ensure!(
-            revision(&current) && requested_revision.is_none_or(|v| v == current),
-            "Requested release source differs from HEAD"
-        );
-        ensure!(
-            git(root, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty(),
-            "Release requires clean source"
-        );
-        current
+        verify_release_source(root, requested_revision)?
     } else {
         ensure!(
             requested_revision.is_none_or(|v| v == "unbound"),
@@ -338,9 +363,18 @@ pub fn build(
         "unbound".into()
     };
     if !rust_only {
-        crate::build(&selected)?;
+        crate::npm_build(
+            &web,
+            &config.web.script,
+            &dist,
+            &default_dist,
+            options.offline,
+        )?;
     }
     if web_only {
+        if mode == "release" {
+            verify_release_source(root, Some(&source))?;
+        }
         return Ok(dist);
     }
     let receipt_directory = private_receipt_directory()?;
@@ -411,12 +445,14 @@ pub fn build(
             .path()
             .join(format!("{}-web-assets.json", config.rust.package)),
         16 * 1024 * 1024,
+        false,
     )?;
     let identity_bytes = read(
         &receipt_directory
             .path()
             .join(format!("{}-build-identity.json", config.rust.package)),
         16 * 1024 * 1024,
+        false,
     )?;
     let inventory: Inventory = serde_json::from_slice(&inventory_bytes)?;
     let identity: Identity = serde_json::from_slice(&identity_bytes)?;
@@ -432,7 +468,7 @@ pub fn build(
             && identity.web_assets_sha256 == digest(&inventory_bytes),
         "Compiled identity differs from requested source"
     );
-    let binary_bytes = read(&binary, 1024 * 1024 * 1024)?;
+    let binary_bytes = read(&binary, 1024 * 1024 * 1024, false)?;
     ensure!(
         memchr::memmem::find(&binary_bytes, &inventory_bytes).is_some()
             && memchr::memmem::find(&binary_bytes, identity.web_assets_sha256.as_bytes()).is_some(),
@@ -440,11 +476,8 @@ pub fn build(
     );
     verify_assets(&inventory, &dist, &binary_bytes)?;
     if mode == "release" {
-        ensure!(
-            git(root, &["rev-parse", "HEAD"])? == source
-                && git(root, &["status", "--porcelain=v1", "--untracked-files=all"])?.is_empty(),
-            "Release source changed during compilation"
-        );
+        verify_release_source(root, Some(&source))
+            .context("Release source changed during compilation")?;
     }
     let receipt = Receipt {
         format: "xssi-web-build-receipt-v1".into(),
@@ -505,6 +538,16 @@ mod tests {
         };
         verify_assets(&inventory, temp.path(), b"prefix<p>hello</p>suffix").unwrap();
         assert!(verify_assets(&inventory, temp.path(), b"another executable").is_err());
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            fs::hard_link(
+                temp.path().join("index.html"),
+                outside.path().join("shared.html"),
+            )
+            .unwrap();
+            assert!(verify_assets(&inventory, temp.path(), b"<p>hello</p>").is_err());
+        }
         fs::write(temp.path().join("extra.js"), b"unrecorded").unwrap();
         assert!(verify_assets(&inventory, temp.path(), b"<p>hello</p>").is_err());
     }

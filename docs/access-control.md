@@ -1,12 +1,19 @@
-# 实例、授权与地址合同
+# 账号、授权与地址
 
-管理员创建实例时必选 `role: controller | controlled`，`backend: rustdesk | one_kvm` 默认 rustdesk；角色和 backend 创建后不可变。RustDesk 原生控制端与 One-KVM 浏览器控制端都可按显式授权关系连接 One-KVM 被控端，授权不按 backend 相等过滤。控制端与被控端各绑定一个同角色实例；安装身份在同一服务端唯一，不能同时绑定两个实例。授权默认拒绝。
+用户通过网页注册远控账号，在各原生应用中登录。服务端为本地安装登记设备角色及凭据。同一账号的控制端可访问该账号的在线被控设备。设备所属账号可在网页「访问设置」为其他账号逐台共享或撤销被控设备。
 
-硬件、编码器、编码格式、画质、帧率等设置由 RustDesk 主控端选择，并由 RustDesk 与被控端协商支持范围。xscs 只管理身份、绑定、控制关系、连接地址和只读诊断，不保存或下发这些具体设置。
+XSCS 管理身份、绑定、控制关系、连接地址和只读诊断。应用与被控端在各自的串流会话中选择媒体和硬件参数。
 
-## Web 与管理员 API
+## 账号 API
 
-- `POST /api/v1/rustdesk/devices`：`{"name":"主控机","role":"controller"}`；name 可省略，role 必须给出。
+- `POST /api/v1/account/register` 和 `POST /api/v1/account/login` 接受 `username`、`password`。登录返回 `username` 和供账号 API 使用的 Bearer `token`。
+- `GET /api/v1/account` 读取当前登录账号，`GET /api/v1/account/devices` 列出其设备，`GET /api/v1/account/grants` 列出它共享给其他账号的设备。
+- `PUT /api/v1/account/grants/{username}` 接受 `device_ids`，原子替换该账号可访问的被控设备。提交空数组可撤销对此账号的全部共享。
+- `POST /api/v1/account/logout` 结束网页会话。原生应用通过 [`POST /xscc/v4/account/enroll`](client-management-v4.md) 登记本机设备。
+
+## 管理员 API
+
+- `POST /api/v1/rustdesk/devices` 创建实例，例如 `{"name":"机房 KVM","role":"controlled","backend":"one_kvm"}`。`role` 和 `backend` 必填且创建后固定，`name` 可省略。
 - `GET /api/v1/rustdesk/devices/{id}/access`：返回 `peer_ids`、`revision`。
 - `PUT /api/v1/rustdesk/devices/{id}/access`：提交 `peer_ids` 和从 GET 获得的 `expected_revision`，原子替换当前实例的全部关系。过期 revision 返回 409，重新读取后再保存。
 
@@ -22,7 +29,7 @@ host 是规范 IPv4、无方括号的规范 IPv6，或小写 ASCII DNS 名（国
 
 每个心跳整体替换地址，空数组撤回旧地址。服务端从当前已认证安装及会话确定上报者，不接受指定目标实例的地址更新。每次重新连接清除旧观察，地址时间超过 45 秒或主机离线时，控制端列表里的 addresses 为空。Web 可查看上次上报及时间，不能修改地址。
 
-## RustDesk 获取列表
+## 设备授权列表
 
 `GET /xscc/v4/access` 使用绑定后的 Bearer 管理凭据，返回自己的 `binding`、`role`、`valid_for_ms:30000` 和 `peers`。每个 peer 含完整 `binding`（manager/device/installation）、名称、相反角色、online、addresses 和 `session_key`；控制端获取获准控制的被控端，被控端获取获准接入的控制端。仅返回直接授权关系，不返回全局设备清单、管理凭据或授权码；响应 no-store，不接受浏览器 Origin/cookie。
 
@@ -34,12 +41,12 @@ xscc 暴露 `ManagerConnection::access_policy()` watch 接收器。宿主每次�
 
 原生会话在加密直接传输之后，用该密钥对双方实例绑定、角色方向、双方随机挑战和实际传输主机公钥做 HMAC-SHA-256 双向证明，不能仅信任来源 IP、实例名或自报 UUID。连接期间持续核对最新授权和密钥代际，管理连接断开、租约过期或关系撤销时关闭已有会话。编码和硬件设置仍由主控端在会话中选择。
 
-`POST /xscc/v4/unbind` 使用客户端自身 Bearer 凭据，原子清除自身绑定、凭据、连接和观察，并终结旧代际任务。实例、角色和管理员配置的关系保留；可使用实例授权码重新绑定。此接口不接受其他目标实例 ID，也不接受浏览器 Origin/cookie。
+`POST /xscc/v4/unbind` 使用客户端自身 Bearer 凭据，原子清除本次绑定、凭据、连接和观察，并终结旧代际任务。账号设备可用账号密码重新登录，管理员创建的配对实例可用实例授权码重新绑定。
 
-## 状态与升级
+## 安装
 
-当前开发工作树 schema revision 4、application_version v4。DDL、生成文件、release identity 和测试夹具同步更新；没有自动迁移。运行时对不匹配身份只读拒绝；确切 v3 可通过[显式离线维护命令](one-kvm.md#数据格式与升级)保留原生实例、凭据、授权和任务升级到 v4，未知结构不转换。设备协议仍为准备分支的 v2，服务端和 xscc 必须配套升级。
+账号系统使用 schema revision 5，部署时使用安装工具创建新的安装根和私有数据库。[部署说明](operations.md)
 
 ## 平台与角色
 
-控制端支持 Linux amd64、macOS 26 Apple Silicon、Windows 11 amd64、iOS 26 arm64 和 Android arm64（API 29 起）。被控端仅支持前三个桌面平台。协议分别报告 `ios_aarch64` 和 `android_aarch64`；服务端在管理 Hello 接受前拒绝移动端绑定为被控端。授权码解析也返回实例角色，供移动端在注册前校验。客户端和服务端需要配套升级。
+控制端支持 Linux amd64、macOS 26 Apple Silicon、Windows 11 amd64、iOS 26/iPadOS 26 arm64 和 Android arm64（API 29 起）。被控功能支持前三个桌面平台。移动端以控制角色登记，管理 Hello 校验实际平台和角色。

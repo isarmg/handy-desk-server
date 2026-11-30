@@ -1,23 +1,13 @@
 <!doctype html>
-<html data-xcss-fonts="pending" lang="zh-CN" data-xcss-appearance="content-blocks">
+<html lang="zh-CN">
   <head>
-    <style id="xcss-font-boot">
-/* Inline in HTML before any stylesheet or application script can load. */
-html[data-xcss-startup="pending"] { background: #fff !important; }
-html[data-xcss-startup="pending"][data-theme="dark"] { background: #151a1d !important; }
-html[data-xcss-startup="pending"] body { visibility: hidden !important; }
-@media (prefers-color-scheme: dark) {
-  html[data-xcss-startup="pending"]:not([data-theme="light"]) { background: #151a1d !important; }
-}
-    </style>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="preload" href="./vendor/xcss/web-fonts/MapleMonoFull-Regular.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
-    <link rel="preload" href="./vendor/xcss/web-fonts/MapleMonoFull-Bold.woff2" as="font" type="font/woff2" crossorigin="anonymous" />
-    <title>xscs</title>
+    <meta name="color-scheme" content="light dark" />
+    <title>远程设备管理</title>
   </head>
   <body>
-    <div id="root" data-xcss-scope></div>
-    <script type="module" src="/src/main-xcss-web.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

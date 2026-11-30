@@ -45,6 +45,33 @@ END;
 CREATE TRIGGER device_access_immutable BEFORE UPDATE ON device_access BEGIN
     SELECT RAISE(ABORT, 'replace access using delete and insert');
 END;
+CREATE TABLE accounts (
+    account_id TEXT PRIMARY KEY CHECK(length(account_id) = 36),
+    username TEXT NOT NULL UNIQUE CHECK(length(username) BETWEEN 3 AND 64),
+    password_hash TEXT NOT NULL,
+    created_at_micros INTEGER NOT NULL
+);
+CREATE TABLE account_sessions (
+    token_hash BLOB PRIMARY KEY CHECK(length(token_hash) = 32),
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    created_at_micros INTEGER NOT NULL,
+    expires_at_micros INTEGER NOT NULL CHECK(expires_at_micros > created_at_micros)
+);
+CREATE INDEX account_sessions_account_idx ON account_sessions(account_id, created_at_micros);
+CREATE INDEX account_sessions_expiry_idx ON account_sessions(expires_at_micros);
+CREATE TABLE account_devices (
+    device_id TEXT PRIMARY KEY REFERENCES devices(device_id) ON DELETE CASCADE,
+    account_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    installation_id TEXT NOT NULL CHECK(length(installation_id) = 36),
+    UNIQUE(account_id, installation_id)
+);
+CREATE INDEX account_devices_account_idx ON account_devices(account_id, device_id);
+CREATE TABLE account_device_grants (
+    device_id TEXT NOT NULL REFERENCES account_devices(device_id) ON DELETE CASCADE,
+    recipient_id TEXT NOT NULL REFERENCES accounts(account_id) ON DELETE CASCADE,
+    PRIMARY KEY(device_id, recipient_id)
+);
+CREATE INDEX account_device_grants_recipient_idx ON account_device_grants(recipient_id, device_id);
 CREATE TABLE client_observations (
     operation_id TEXT PRIMARY KEY REFERENCES _common_operations(operation_id),
     report_json TEXT NOT NULL,

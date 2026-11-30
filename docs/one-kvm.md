@@ -12,7 +12,7 @@ One-KVM 是 XSCC 被控端的一种实现。XSCS 管理实例身份、授权关�
 | One-KVM 设备 | `controlled` | `one_kvm` |
 | One-KVM 浏览器控制端 | `controller` | `one_kvm` |
 
-创建 API 继续使用 `POST /api/v1/rustdesk/devices`。例如 `{"name":"机房 KVM","role":"controlled","backend":"one_kvm"}`。省略 backend 保持原有 RustDesk 行为。角色和 backend 创建后不可变；更换类型需创建新实例，旧实例和审计由管理员保留或删除。
+管理员使用 `POST /api/v1/rustdesk/devices` 创建配对实例，例如 `{"name":"机房 KVM","role":"controlled","backend":"one_kvm"}`。`role` 和 `backend` 必填且创建后固定。更换类型时创建新实例。
 
 原生 XSCC 控制端和 One-KVM 浏览器控制端都通过同一授权编辑器获得允许连接的 One-KVM 实例。授权要求角色相反，不要求 backend 相同；授权默认拒绝，列表仍只包含已绑定对端。服务端不把 KVM 类型作为绕过原生证明、密码或授权检查的许可。
 
@@ -24,15 +24,17 @@ One-KVM 与原生 XSCC 统一使用管理 v4。每个进程在创建管理 owner
 
 One-KVM 管理 owner 复用 XSCC 的管理客户端、受保护存储、恢复事务、最终收存和租约检查。浏览器只得到应用会话 cookie 与 CSRF 标记，不得到管理凭据或会话配对密钥。设备诊断使用 `one_kvm_version`，原生应用使用 `rustdesk_version`。
 
-## 数据格式与升级
+## 安装
 
-数据库仍是 schema revision 4 / application_version v4。协议升级请使用 [4.0.0 升级步骤](releases/4.0.0.md)。旧管理通道和缺少角色/后端的旧配对响应都不接受；迁移只为保留现有持久数据，不提供旧客户端运行兼容。
+服务端使用 schema revision 5。创建新的 XSCS 安装根后，在管理员工作区创建配对实例并为 One-KVM 绑定。[服务部署](operations.md) · [One-KVM 原生与浏览器操作](https://github.com/isarmg/xscc/blob/main/one-kvm/docs/managed-kvm-operations.md)
 
 ## 验证边界
 
-协议测试覆盖旧 RustDesk 序列化形状与 KVM 真实版本、ARM64 / ARMv7。授权测试覆盖原生/浏览器控制端到 KVM、双方配对密钥和撤权；回环 WebSocket 测试覆盖 KVM Hello、地址更新和实时撤权；旧 v3 身份拒绝测试检查目录字节保持不变；迁移测试使用真实原生实例的加密授权码、管理凭据、配对授权和持久请求验证保留能力。
+协议测试覆盖设备身份、版本和平台，授权测试覆盖原生及浏览器控制端的配对权限和撤权。回环 WebSocket 测试覆盖 One-KVM 的 Hello、地址更新和实时撤权。
 
 管理服务测试不替代 One-KVM 的采集、HID、BIOS 画面、ATX、虚拟媒体、原生 XSCC 音视频或物理设备验收。
+
+## 历史验证（2026-10-26，schema v4）
 
 2026-10-26 本地验证：工作区 314 项测试通过、0 失败，基础库 3 个专用子进程 helper 按既有设计标记 ignored；管理 Web 14 项纯逻辑测试通过。Clippy 工作区全 target `-D warnings`、格式、schema-compose 和发行边界 11 项检查通过。显式迁移另有 5 项 Python 行为测试及工作区内真实加密凭据/任务保留测试通过；迁移未用于任何既有部署 ROOT。
 

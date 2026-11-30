@@ -54,7 +54,7 @@ class CandidateWorkflow(unittest.TestCase):
             self.assertIn('rust-1.99.0', lane)
             self.assertIn("'Cargo.lock'", lane)
             self.assertIn("'tools/web-build/Cargo.lock'", lane)
-            self.assertIn("'web/rust-web.toml'", lane)
+            self.assertIn("'web/vite.config.js'", lane)
             self.assertIn("'tools/installer/**'", lane)
             self.assertIn('fingerprint', lane)
             self.assertIn('cargo clean --package xscs', lane)

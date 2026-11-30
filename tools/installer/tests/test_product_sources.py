@@ -117,6 +117,35 @@ class ProductSourceTests(unittest.TestCase):
         self.assertFalse(marker.exists())
 
 
+class EmbeddedFrontendReceiptTests(unittest.TestCase):
+    def test_rejects_obsolete_web_receipts_and_untracked_runtime_assets(self):
+        for asset, extra, error in (
+            ('app.js', {'rust': {}}, 'inventory fields do not match'),
+            ('app.wasm', {}, 'outside the npm runtime receipt'),
+            ('inter.woff2', {}, 'outside the npm runtime receipt'),
+        ):
+            with self.subTest(asset=asset, extra=extra), tempfile.TemporaryDirectory() as temporary:
+                source = Path(temporary) / 'source'
+                dist = source / 'web/dist'
+                stage = Path(temporary) / 'stage'
+                dist.mkdir(parents=True)
+                (stage / 'share').mkdir(parents=True)
+                (source / 'xcss-web-build.json').write_text(json.dumps({'web': {'directory': 'web'}}))
+                payload = b'asset fixture'
+                (dist / asset).write_bytes(payload)
+                record = {'path': asset, 'sha256': sha(payload)}
+                metadata = Path(temporary) / 'frontend.json'
+                metadata.write_text(json.dumps({
+                    'format_version': 1, 'distribution': 'dist', 'modules': [],
+                    'outputs': [record], **extra,
+                }))
+                (stage / 'share/web-assets.json').write_text(json.dumps({
+                    'format': 'web-assets-v1', 'files': [{**record, 'size': len(payload)}],
+                }))
+                with self.assertRaisesRegex(ValueError, error):
+                    frontend_receipt.generate(source, stage, metadata, 'bin/xscs')
+
+
 class RuntimeSourceCacheTests(unittest.TestCase):
     def setUp(self):
         temporary=tempfile.TemporaryDirectory(prefix='xscs-runtime-cache-')

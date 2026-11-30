@@ -1,3 +1,5 @@
+pub(crate) mod accounts;
+
 use crate::{
     crypto::SecretBox,
     error::{AppError, AppResult},
@@ -40,6 +42,8 @@ pub struct Device {
     pub addresses_at_micros: Option<i64>,
     pub created_at_micros: i64,
     pub updated_at_micros: i64,
+    #[sqlx(default)]
+    account_managed: bool,
 }
 impl Device {
     pub fn backend(&self) -> AppResult<Backend> {
@@ -109,6 +113,7 @@ impl Device {
             name: self.name.clone(),
             role,
             backend,
+            account_managed: self.account_managed,
             addresses: crate::access::stored_addresses(self.addresses_json.as_deref(), role)?,
             addresses_at_micros: self.addresses_at_micros,
             registered: self.installation_id.is_some(),
@@ -175,7 +180,10 @@ pub async fn manager_id(pool: &SqlitePool) -> AppResult<Uuid> {
         .map_err(|_| AppError::Internal(anyhow::anyhow!("invalid Manager identity")))
 }
 pub async fn get_device(pool: &SqlitePool, id: &str) -> AppResult<Device> {
-    sqlx::query_as("SELECT * FROM devices WHERE device_id=?")
+    sqlx::query_as(
+        "SELECT d.*,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) AS account_managed \
+         FROM devices d WHERE d.device_id=?",
+    )
         .bind(id)
         .fetch_optional(pool)
         .await?
@@ -183,7 +191,10 @@ pub async fn get_device(pool: &SqlitePool, id: &str) -> AppResult<Device> {
 }
 pub async fn list_devices(pool: &SqlitePool) -> AppResult<Vec<DeviceView>> {
     let now = now_micros()?;
-    sqlx::query_as::<_, Device>("SELECT * FROM devices ORDER BY name COLLATE NOCASE,name,device_id")
+    sqlx::query_as::<_, Device>(
+        "SELECT d.*,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) AS account_managed \
+         FROM devices d ORDER BY name COLLATE NOCASE,name,device_id",
+    )
         .fetch_all(pool)
         .await?
         .iter()
@@ -235,11 +246,13 @@ pub async fn get_authorization(
     secrets: &SecretBox,
     id: &str,
 ) -> AppResult<String> {
-    let encrypted: Option<String> =
-        sqlx::query_scalar("SELECT authorization_code_enc FROM devices WHERE device_id=?")
-            .bind(id)
-            .fetch_optional(pool)
-            .await?;
+    let encrypted: Option<String> = sqlx::query_scalar(
+        "SELECT authorization_code_enc FROM devices WHERE device_id=? \
+             AND NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=devices.device_id)",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await?;
     secrets.decrypt_client_authorization(
         id,
         &encrypted.ok_or_else(|| AppError::NotFound("设备不存在".into()))?,
@@ -260,7 +273,8 @@ pub async fn rotate_authorization(
         "UPDATE devices SET enrollment_hash=?,authorization_code_enc=?,installation_id=NULL,\
         credential_hash=NULL,session_id=NULL,last_seen_at_micros=NULL,health_at_micros=NULL,\
          capabilities_json=NULL,diagnostics_json=NULL,addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? \
-         WHERE device_id=? AND revoked_at_micros IS NULL",
+         WHERE device_id=? AND revoked_at_micros IS NULL \
+         AND NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=devices.device_id)",
     )
     .bind(token_hash(authorization_code).as_slice())
     .bind(encrypted)
@@ -272,7 +286,9 @@ pub async fn rotate_authorization(
     if changed != 1 {
         tx.rollback().await?;
         get_device(pool, id).await?;
-        return Err(AppError::Conflict("已撤销实例不能更换密码".into()));
+        return Err(AppError::Conflict(
+            "账号设备或已撤销的实例不能更换配对密码".into(),
+        ));
     }
     retire_operations_for_invalidation(&mut tx, id, now, "authorization_rotated").await?;
     audit(&mut tx, "device.authorization.rotate", id, actor, None).await?;
@@ -340,7 +356,10 @@ pub async fn resolve_pairing(
     token: &str,
 ) -> AppResult<xscs_protocol::PairingResponse> {
     validate_authorization_code(token).map_err(|_| AppError::Unauthorized)?;
-    let id: Option<String> = sqlx::query_scalar("SELECT device_id FROM devices WHERE enrollment_hash=? AND installation_id IS NULL AND revoked_at_micros IS NULL")
+    let id: Option<String> = sqlx::query_scalar(
+        "SELECT device_id FROM devices WHERE enrollment_hash=? AND installation_id IS NULL AND revoked_at_micros IS NULL \
+         AND NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=devices.device_id)",
+    )
         .bind(token_hash(token).as_slice()).fetch_optional(pool).await?;
     let id = id.ok_or(AppError::Unauthorized)?;
     let device = get_device(pool, &id).await?;
@@ -441,7 +460,11 @@ pub async fn enroll(
     }
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let changed = sqlx::query("UPDATE devices SET installation_id=?,credential_hash=?,updated_at_micros=? WHERE device_id=? AND installation_id IS NULL AND revoked_at_micros IS NULL AND enrollment_hash=?")
+    let changed = sqlx::query(
+        "UPDATE devices SET installation_id=?,credential_hash=?,updated_at_micros=? \
+         WHERE device_id=? AND installation_id IS NULL AND revoked_at_micros IS NULL AND enrollment_hash=? \
+         AND NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=devices.device_id)",
+    )
         .bind(installation.to_string()).bind(token_hash(credential).as_slice()).bind(now).bind(id).bind(token_hash(token).as_slice()).execute(&mut *tx).await?.rows_affected();
     if changed != 1 {
         return Err(AppError::Unauthorized);

@@ -1,6 +1,47 @@
 use xscs_protocol::*;
 
 #[test]
+fn user_addresses_normalize_to_managed_host_and_port() {
+    for (endpoint, host, port, display) in [
+        (
+            " 192.168.2.40 ",
+            "192.168.2.40",
+            21118,
+            "192.168.2.40:21118",
+        ),
+        (
+            "Host.Example.com.:21119",
+            "host.example.com",
+            21119,
+            "host.example.com:21119",
+        ),
+        ("2001:DB8::3", "2001:db8::3", 21118, "[2001:db8::3]:21118"),
+        ("[::1]:21119", "::1", 21119, "[::1]:21119"),
+    ] {
+        let address = HostAddress::parse(endpoint, 21118).unwrap();
+        assert_eq!(
+            address,
+            HostAddress {
+                host: host.into(),
+                port,
+            }
+        );
+        assert_eq!(address.to_string(), display);
+    }
+    for endpoint in [
+        "",
+        "http://example.com",
+        "192.168.2.999",
+        "0.0.0.0",
+        "host:0",
+        "2001:db8::1:21119",
+        "[fe80::1%1]:21119",
+    ] {
+        assert!(HostAddress::parse(endpoint, 21118).is_err(), "{endpoint}");
+    }
+}
+
+#[test]
 fn addresses_accept_only_explicit_canonical_hosts_and_ports() {
     for host in [
         "192.0.2.10",
@@ -54,7 +95,11 @@ fn addresses_accept_only_explicit_canonical_hosts_and_ports() {
         host: "host.example".into(),
         port: 21118,
     };
-    assert!(validate_addresses(&[address.clone(), address]).is_err());
+    let alternate = HostAddress {
+        host: address.host.clone(),
+        port: 21119,
+    };
+    assert!(validate_addresses(&[address.clone(), alternate, address]).is_err());
 }
 
 #[test]

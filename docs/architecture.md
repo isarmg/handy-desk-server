@@ -1,15 +1,11 @@
-# 系统边界与版本 4
+# 系统架构
 
-XSCS 是整套系统的控制平面，负责管理员认证、实例身份、定向访问授权、凭据撤销、诊断任务、结果收存和审计。XSCC 原生控制端、原生被控端及 One-KVM 共用 `crates/protocol` 定义的管理合同；客户端固定同一个完整 Git revision，不在应用中复制协议或维护客户端副本。
+XSCS 管理账号、设备身份、连接地址、受限诊断、任务结果和审计。账号所有者给接收账号逐台共享自己的被控设备。管理员另外维护服务及显式创建的配对实例，包括 One-KVM。
 
-管理协议只接受 `xscs-management/4`、WebSocket 子协议 `xscs-management.v4` 和 `/xscc/v4/` 设备入口。Hello 必须明确声明 backend 和 role；服务端对照不可变实例记录校验。配对响应也始终返回这两项，客户端在写入新的绑定凭据前校验自己的不可变应用身份。旧管理通道没有路由或协商降级。
+`crates/protocol` 定义 `xscs-management/4`、WebSocket 子协议 `xscs-management.v4` 和 `/xscc/v4/` 设备入口。设备 Hello 携带 `backend` 和 `role`，服务端对照已登记实例校验。`rustdesk` 是 XSCC 原生设备的管理协议标识，`one_kvm` 标识 One-KVM 实例。XSCC 原生连接协商实际串流类型，桌面会话使用 Sunshine 和 Moonlight。
 
-`crates/server/src/http.rs` 组装管理员 HTTP 路由；`http/clients.rs` 独立处理设备 HTTP 边界和管理长连接。`access` 维护实时授权租约，`db` 维护实例事务，`operations` 维护持久任务和最终收存凭据。设备管理连接不能代替原生远控会话的加密身份验证。媒体、输入、显示器和画质设置仍在原生会话内处理，不经过管理服务中转。
+Axum 提供编译进服务端的 React 网页。`http/accounts.rs` 接收网页账号操作和原生登录登记，`http/clients.rs` 处理设备 HTTPS/WSS，`access` 发布实时授权，`db` 管理账号和设备事务，`operations` 收存持久任务结果。只读诊断使用 `xscs-task/2` 的持久任务格式。
 
-任务的持久格式仍为 `xscs-task/2`：这里的 2 是不可变历史记录格式，不是旧远程管理通道。此次不改变任务正文、指纹或收存协议的语义，也不重新签名已有历史。
+管理服务向设备提供授权和连接信息。原生会话完成双方身份校验，采集、媒体、硬件控制和输入经各自的串流通道传输。[设备管理协议](client-management-v4.md) · [账号与授权](access-control.md)
 
-管理 HTTP 可以直接使用配置的监听地址（默认 `0.0.0.0:18104`）；HTTPS 可交给 Caddy 等反向代理。登录认证、同源/CSRF 检查及授权限制继续生效，不根据请求来源的网段增加访问白名单。
-
-数据库采用 schema revision 4（application_version=v4），规范 DDL 和指纹不变。升级协议前，停服并运行一次 `scripts/migrate-management-v4.py`：在维护锁和事务中创建不覆盖的私有备份，只清除旧进程的在线、能力、诊断和地址观察。账号、实例 ID、安装绑定、凭据、授权码、访问关系、任务及审计保留。运行时不会自动迁移未知库或读取旧协议能力快照。
-
-本次重构源码和候选构建不自动替换正在运行的部署。服务端和所有客户端完成同一合同的构建后，才能在一次维护窗口内成套升级。
+SQLite 使用 schema revision 5 和 `application_version=v5`。安装工具为该版本准备新的 ROOT，初始化私有数据库、密钥和管理员。公网使用反向代理提供 HTTPS/WSS。[安装与维护](operations.md)

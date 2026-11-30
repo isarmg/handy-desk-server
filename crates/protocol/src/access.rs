@@ -1,7 +1,10 @@
 //! Directed instance permissions and host-reported direct connection addresses.
 use crate::{Binding, InvalidTask, MAX_MESSAGE_BYTES};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, net::IpAddr};
+use std::{
+    collections::HashSet,
+    net::{IpAddr, Ipv6Addr, SocketAddr},
+};
 
 pub const MAX_ACCESS_PEERS: usize = 32;
 pub const MAX_HOST_ADDRESSES: usize = 4;
@@ -56,7 +59,52 @@ pub struct HostAddress {
     pub host: String,
     pub port: u16,
 }
+impl std::fmt::Display for HostAddress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.host.contains(':') {
+            write!(f, "[{}]:{}", self.host, self.port)
+        } else {
+            write!(f, "{}:{}", self.host, self.port)
+        }
+    }
+}
 impl HostAddress {
+    /// Parse an IP literal or DNS name with an optional port.
+    pub fn parse(endpoint: &str, default_port: u16) -> Result<Self, InvalidTask> {
+        let endpoint = endpoint.trim();
+        let (host, port) = if let Ok(ip) = endpoint.parse::<IpAddr>() {
+            (ip.to_string(), default_port)
+        } else if let Ok(socket) = endpoint.parse::<SocketAddr>() {
+            if matches!(socket, SocketAddr::V6(ip) if ip.scope_id() != 0) {
+                return Err(InvalidTask);
+            }
+            (socket.ip().to_string(), socket.port())
+        } else if let Some(ip) = endpoint
+            .strip_prefix('[')
+            .and_then(|ip| ip.strip_suffix(']'))
+        {
+            (
+                ip.parse::<Ipv6Addr>().map_err(|_| InvalidTask)?.to_string(),
+                default_port,
+            )
+        } else {
+            let (host, port) = match endpoint.rsplit_once(':') {
+                Some((host, port)) if !host.contains(':') => {
+                    (host, port.parse().map_err(|_| InvalidTask)?)
+                }
+                Some(_) => return Err(InvalidTask),
+                None => (endpoint, default_port),
+            };
+            (
+                host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase(),
+                port,
+            )
+        };
+        let address = Self { host, port };
+        address.validate()?;
+        Ok(address)
+    }
+
     pub fn validate(&self) -> Result<(), InvalidTask> {
         if self.port == 0 || self.host.len() > 253 || self.host.is_empty() {
             return Err(InvalidTask);

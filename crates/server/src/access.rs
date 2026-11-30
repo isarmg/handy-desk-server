@@ -1,6 +1,6 @@
-//! One directed ACL, edited from either endpoint and filtered for each bound client.
+//! Live directed permissions for account devices and provisioned instances.
 use crate::{
-    db::{self, Device},
+    db::{self, Device, accounts::account_access_sql},
     error::{AppError, AppResult},
 };
 use serde::{Deserialize, Serialize};
@@ -100,12 +100,14 @@ pub async fn replace_rules(
         return Err(AppError::BadRequest("授权对端不能重复或包含自身".into()));
     }
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let (own_role, revoked_at): (String, Option<i64>) =
-        sqlx::query_as("SELECT role,revoked_at_micros FROM devices WHERE device_id=?")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| AppError::NotFound("实例不存在".into()))?;
+    let (own_role, revoked_at, account_owned): (String, Option<i64>, bool) = sqlx::query_as(
+        "SELECT d.role,d.revoked_at_micros,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) \
+         FROM devices d WHERE d.device_id=?",
+    )
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound("实例不存在".into()))?;
     if revoked_at.is_some() {
         return Err(AppError::Conflict("已撤销实例不能设置授权".into()));
     }
@@ -115,24 +117,30 @@ pub async fn replace_rules(
         ));
     }
     let own_role = stored_role(&own_role)?;
+    if account_owned {
+        return Err(AppError::Conflict("此设备的授权由账号设置管理".into()));
+    }
     sqlx::query("DELETE FROM device_access WHERE controller_id=? OR controlled_id=?")
         .bind(id)
         .bind(id)
         .execute(&mut *tx)
         .await?;
     for peer_id in &request.peer_ids {
-        let (peer_role, revoked_at, count): (String, Option<i64>, i64) = sqlx::query_as(
-            "SELECT d.role,d.revoked_at_micros,(SELECT COUNT(*) FROM device_access a \
-             WHERE a.controller_id=d.device_id OR a.controlled_id=d.device_id) \
-             FROM devices d WHERE d.device_id=?",
-        )
-        .bind(peer_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::BadRequest("授权对端不存在".into()))?;
-        if stored_role(&peer_role)? == own_role || revoked_at.is_some() {
+        let (peer_role, revoked_at, account_owned, count): (String, Option<i64>, bool, i64) =
+            sqlx::query_as(
+                "SELECT d.role,d.revoked_at_micros, \
+                 EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id), \
+                 (SELECT COUNT(*) FROM device_access a \
+                 WHERE a.controller_id=d.device_id OR a.controlled_id=d.device_id) \
+                 FROM devices d WHERE d.device_id=?",
+            )
+            .bind(peer_id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or_else(|| AppError::BadRequest("授权对端不存在".into()))?;
+        if stored_role(&peer_role)? == own_role || revoked_at.is_some() || account_owned {
             return Err(AppError::BadRequest(
-                "只能授权未撤销且角色相反的实例".into(),
+                "只能授权未撤销且角色相反的配对实例".into(),
             ));
         }
         if count >= MAX_ACCESS_PEERS as i64 {
@@ -160,35 +168,6 @@ pub async fn replace_rules(
     .await?;
     tx.commit().await?;
     Ok(result)
-}
-
-/// A report can affect only the authenticated, still-current controlled session.
-pub async fn report_addresses(
-    pool: &SqlitePool,
-    binding: &Binding,
-    session: &str,
-    addresses: &[HostAddress],
-) -> AppResult<()> {
-    validate_addresses(addresses).map_err(|_| {
-        AppError::BadRequest("主机地址必须是有效的 IP/域名和非零端口，最多四个且不能重复".into())
-    })?;
-    let role: String = sqlx::query_scalar("SELECT role FROM devices WHERE device_id=?")
-        .bind(binding.device_id.to_string())
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound("设备不存在".into()))?;
-    if stored_role(&role)? == InstanceRole::Controller {
-        if !addresses.is_empty() {
-            return Err(AppError::BadRequest("控制端不能上报被控地址".into()));
-        }
-        return Ok(());
-    }
-    let changed = sqlx::query("UPDATE devices SET addresses_json=?,addresses_at_micros=? WHERE device_id=? AND installation_id=? AND session_id=? AND revoked_at_micros IS NULL")
-        .bind(serde_json::to_string(addresses).map_err(|e| AppError::Internal(e.into()))?).bind(db::now_micros()?).bind(binding.device_id.to_string()).bind(binding.installation_id.to_string()).bind(session).execute(pool).await?.rows_affected();
-    if changed != 1 {
-        return Err(AppError::Unauthorized);
-    }
-    Ok(())
 }
 
 /// Persist one validated heartbeat atomically, fencing superseded or revoked sessions.
@@ -270,49 +249,66 @@ pub async fn policy(
     authenticated: &Device,
     session: Option<&str>,
 ) -> AppResult<AccessPolicy> {
-    let mut tx = pool.begin().await?;
-    let own: PolicyDevice = sqlx::query_as("SELECT device_id,name,role,installation_id,credential_hash,revoked_at_micros,session_id,last_seen_at_micros,addresses_json,addresses_at_micros FROM devices WHERE device_id=?")
-        .bind(&authenticated.device_id)
-        .fetch_optional(&mut *tx)
-        .await?
+    let installation_id = authenticated
+        .installation_id
+        .as_deref()
         .ok_or(AppError::Unauthorized)?;
-    let own_credential = own
+    let own_credential = authenticated
         .credential_hash
         .as_deref()
         .ok_or(AppError::Unauthorized)?;
-    if own.revoked_at_micros.is_some()
-        || own.installation_id.is_none()
-        || own.installation_id != authenticated.installation_id
-        || own.credential_hash != authenticated.credential_hash
-        || session.is_some_and(|s| own.session_id.as_deref() != Some(s))
-    {
-        return Err(AppError::Unauthorized);
-    }
+    let mut tx = pool.begin().await?;
+    let (own_role, managed_by_account): (String, bool) = sqlx::query_as(
+        "SELECT d.role,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) \
+         FROM devices d WHERE d.device_id=?1 AND d.installation_id=?2 AND d.credential_hash=?3 \
+         AND d.revoked_at_micros IS NULL AND (?4 IS NULL OR d.session_id=?4)",
+    )
+    .bind(&authenticated.device_id)
+    .bind(installation_id)
+    .bind(own_credential)
+    .bind(session)
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or(AppError::Unauthorized)?;
     let manager_id: String =
         sqlx::query_scalar("SELECT manager_id FROM manager_identity WHERE singleton=1")
             .fetch_one(&mut *tx)
             .await?;
     let manager_id =
         uuid::Uuid::parse_str(&manager_id).map_err(|e| AppError::Internal(e.into()))?;
-    let binding_of = |device: &PolicyDevice| -> AppResult<Binding> {
+    let binding_of = |device_id: &str, installation_id: &str| -> AppResult<Binding> {
         Ok(Binding {
             manager_id,
-            device_id: uuid::Uuid::parse_str(&device.device_id)
+            device_id: uuid::Uuid::parse_str(device_id)
                 .map_err(|e| AppError::Internal(e.into()))?,
-            installation_id: uuid::Uuid::parse_str(device.installation_id.as_deref().ok_or_else(
-                || AppError::Internal(anyhow::anyhow!("policy row lost installation id")),
-            )?)
-            .map_err(|e| AppError::Internal(e.into()))?,
+            installation_id: uuid::Uuid::parse_str(installation_id)
+                .map_err(|e| AppError::Internal(e.into()))?,
         })
     };
-    let rows: Vec<PolicyDevice> = sqlx::query_as("SELECT d.device_id,d.name,d.role,d.installation_id,d.credential_hash,d.revoked_at_micros,d.session_id,d.last_seen_at_micros,d.addresses_json,d.addresses_at_micros FROM device_access a JOIN devices d ON d.device_id=CASE WHEN a.controller_id=? THEN a.controlled_id ELSE a.controller_id END WHERE (a.controller_id=? OR a.controlled_id=?) AND d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL ORDER BY d.device_id")
-        .bind(&own.device_id).bind(&own.device_id).bind(&own.device_id).fetch_all(&mut *tx).await?;
     let now = db::now_micros()?;
-    let own_binding = binding_of(&own)?;
-    let own_role = stored_role(&own.role)?;
+    let own_binding = binding_of(&authenticated.device_id, installation_id)?;
+    let own_role = stored_role(&own_role)?;
+    let rows: Vec<PolicyDevice> = sqlx::query_as(account_access_sql!(
+        "SELECT d.device_id,d.name,d.role,d.installation_id,d.credential_hash,d.revoked_at_micros, \
+         d.session_id,d.last_seen_at_micros,d.addresses_json,d.addresses_at_micros FROM devices d \
+         WHERE d.revoked_at_micros IS NULL AND d.installation_id IS NOT NULL AND d.device_id IN ( \
+             SELECT CASE WHEN a.controller_id=?1 THEN a.controlled_id ELSE a.controller_id END \
+             FROM device_access a WHERE NOT ?2 AND (a.controller_id=?1 OR a.controlled_id=?1) \
+             UNION ALL SELECT controlled_id FROM account_device_access WHERE ?2 AND ?3 AND controller_id=?1 \
+             UNION ALL SELECT controller_id FROM account_device_access WHERE ?2 AND NOT ?3 AND controlled_id=?1 \
+         ) AND (?2 OR NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id)) ORDER BY d.device_id"
+    ))
+    .bind(&authenticated.device_id)
+    .bind(managed_by_account)
+    .bind(own_role == InstanceRole::Controller)
+    .fetch_all(&mut *tx)
+    .await?;
     let mut peers = Vec::with_capacity(rows.len());
     for device in rows {
-        let peer_binding = binding_of(&device)?;
+        let peer_installation = device.installation_id.as_deref().ok_or_else(|| {
+            AppError::Internal(anyhow::anyhow!("policy row lost installation id"))
+        })?;
+        let peer_binding = binding_of(&device.device_id, peer_installation)?;
         let peer_credential = device.credential_hash.as_deref().ok_or_else(|| {
             AppError::Internal(anyhow::anyhow!("policy row lost peer credential"))
         })?;

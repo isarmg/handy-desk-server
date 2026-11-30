@@ -14,8 +14,4 @@ web/dist/
 __pycache__/
 *.py[cod]
 
-# Generated xcss-web/WASM browser artifacts
-/web/pkg/
-/web/xcss-web/target/
-
 /tools/web-build/target/
