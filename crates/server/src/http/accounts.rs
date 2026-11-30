@@ -269,7 +269,7 @@ pub(super) async fn enroll(
         return Err(AppError::BadRequest("安装身份无效".into()));
     }
     let (_, account_id) = verify_credentials(&state, &value.username, value.password).await?;
-    let binding = accounts::enroll(
+    let (binding, affected) = accounts::enroll_affected(
         &state.pool,
         &state.secrets,
         &account_id,
@@ -279,7 +279,9 @@ pub(super) async fn enroll(
             name: &value.name,
             role: value.role,
         },
+        state.compact_policy,
     )
     .await?;
+    state.compact_wakes.notify(&affected);
     Ok(json_response(StatusCode::OK, binding))
 }

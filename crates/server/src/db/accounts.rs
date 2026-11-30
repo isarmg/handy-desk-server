@@ -1,6 +1,6 @@
 use super::{
-    Device, audit, manager_id, now_micros, random_authorization_code, random_token,
-    retire_operations_for_invalidation, token_hash,
+    Device, audit, manager_id, now_micros, policy_consumers, random_authorization_code,
+    random_token, retire_operations_for_invalidation, token_hash,
 };
 use crate::{AppError, AppResult, crypto::SecretBox, model::DeviceView};
 use serde::Serialize;
@@ -173,12 +173,25 @@ struct PreviousDevice {
     revoked_at_micros: Option<i64>,
 }
 
+#[cfg(test)]
 pub(crate) async fn enroll(
     pool: &SqlitePool,
     secrets: &SecretBox,
     account_id: &str,
     value: Enrollment<'_>,
 ) -> AppResult<Binding> {
+    enroll_affected(pool, secrets, account_id, value, false)
+        .await
+        .map(|(binding, _)| binding)
+}
+
+pub(crate) async fn enroll_affected(
+    pool: &SqlitePool,
+    secrets: &SecretBox,
+    account_id: &str,
+    value: Enrollment<'_>,
+    collect: bool,
+) -> AppResult<(Binding, Vec<String>)> {
     let manager_id = manager_id(pool).await?;
     let installation_id = value.installation_id.to_string();
     let credential_hash = token_hash(value.credential);
@@ -205,6 +218,7 @@ pub(crate) async fn enroll(
         return Err(AppError::Conflict("此安装已绑定其他账号".into()));
     }
 
+    let mut affected = Vec::new();
     let device_id = if let Some(previous) = previous {
         if previous.role != value.role.as_str() || previous.revoked_at_micros.is_some() {
             return Err(AppError::Conflict("此安装的角色不匹配或设备已撤销".into()));
@@ -212,6 +226,7 @@ pub(crate) async fn enroll(
         let device_id = Uuid::parse_str(&previous.device_id)
             .map_err(|source| AppError::Internal(source.into()))?;
         if previous.credential_hash.as_deref() != Some(credential_hash.as_slice()) {
+            affected = policy_consumers(&mut tx, &previous.device_id, collect).await?;
             sqlx::query(
                 "UPDATE devices SET name=?,installation_id=?,credential_hash=?,session_id=NULL, \
                  last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL, \
@@ -290,11 +305,14 @@ pub(crate) async fn enroll(
         device_id
     };
     tx.commit().await?;
-    Ok(Binding {
-        manager_id,
-        device_id,
-        installation_id: value.installation_id,
-    })
+    Ok((
+        Binding {
+            manager_id,
+            device_id,
+            installation_id: value.installation_id,
+        },
+        affected,
+    ))
 }
 
 async fn check_peer_capacity(

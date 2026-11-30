@@ -113,19 +113,23 @@ async fn update_device_authorization(
     ContractPath(id): ContractPath<String>,
     ContractJson(value): ContractJson<UpdateClientAuthorization>,
 ) -> AppResult<Response> {
+    let manager_id = db::manager_id(&state.pool).await?.to_string();
+    let (authorization_code, affected) = db::rotate_authorization_affected(
+        &state.pool,
+        &state.secrets,
+        &id,
+        &value.authorization_code,
+        &actor.subject,
+        state.compact_policy,
+    )
+    .await?;
+    state.compact_wakes.notify(&affected);
     Ok((
         [("cache-control", "no-store")],
         Json(ClientAuthorization {
-            manager_id: db::manager_id(&state.pool).await?.to_string(),
-            device_id: id.clone(),
-            authorization_code: db::rotate_authorization(
-                &state.pool,
-                &state.secrets,
-                &id,
-                &value.authorization_code,
-                &actor.subject,
-            )
-            .await?,
+            manager_id,
+            device_id: id,
+            authorization_code,
         }),
     )
         .into_response())
@@ -164,6 +168,8 @@ async fn delete_device(
     Extension(actor): Extension<InternalIdentity>,
     ContractPath(id): ContractPath<String>,
 ) -> AppResult<StatusCode> {
-    db::delete_device(&state.pool, &id, &actor.subject).await?;
+    let affected =
+        db::delete_device_affected(&state.pool, &id, &actor.subject, state.compact_policy).await?;
+    state.compact_wakes.notify(&affected);
     Ok(StatusCode::NO_CONTENT)
 }

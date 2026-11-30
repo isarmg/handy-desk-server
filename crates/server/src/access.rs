@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{Sqlite, SqlitePool, Transaction};
 use xscs_protocol::{
     ACCESS_LEASE_MS, AccessPeer, AccessPolicy, Backend, Binding, DiagnosticSnapshot, HostAddress,
-    InstanceRole, MAX_ACCESS_PEERS, validate_addresses,
+    InstanceRole, MAX_ACCESS_PEERS, compact_access::PeerFreshness, validate_addresses,
 };
 
 pub fn role(device: &Device) -> AppResult<InstanceRole> {
@@ -192,7 +192,7 @@ pub(crate) async fn record_heartbeat(
     backend: Backend,
     diagnostics: Option<&DiagnosticSnapshot>,
     addresses: &[HostAddress],
-) -> AppResult<()> {
+) -> AppResult<i64> {
     validate_addresses(addresses).map_err(|_| {
         AppError::BadRequest("主机地址必须是有效的 IP/域名和非零端口，最多四个且不能重复".into())
     })?;
@@ -236,7 +236,7 @@ pub(crate) async fn record_heartbeat(
     if changed != 1 {
         return Err(AppError::Unauthorized);
     }
-    Ok(())
+    Ok(now)
 }
 
 // Policy refreshes do not read authorization ciphertext, capabilities or diagnostic
@@ -255,36 +255,164 @@ struct PolicyDevice {
     addresses_at_micros: Option<i64>,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PolicyShape {
+    binding: Binding,
+    role: InstanceRole,
+    peers: Vec<PolicyPeer>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PolicyPeer {
+    binding: Binding,
+    name: String,
+    role: InstanceRole,
+    credential: Vec<u8>,
+    online: bool,
+    addresses: Vec<HostAddress>,
+}
+
+pub(crate) struct PolicyProjection {
+    pub shape: PolicyShape,
+    pub freshness: Vec<PeerFreshness>,
+}
+
+impl PolicyShape {
+    pub(crate) fn materialize(
+        self,
+        secrets: &crate::crypto::SecretBox,
+        authenticated: &Device,
+    ) -> AppResult<AccessPolicy> {
+        let own_credential = authenticated
+            .credential_hash
+            .as_deref()
+            .ok_or(AppError::Unauthorized)?;
+        let mut peers = Vec::with_capacity(self.peers.len());
+        for peer in self.peers {
+            let session_key = if self.role == InstanceRole::Controller {
+                secrets.session_key(
+                    &self.binding,
+                    &peer.binding,
+                    own_credential,
+                    &peer.credential,
+                )?
+            } else {
+                secrets.session_key(
+                    &peer.binding,
+                    &self.binding,
+                    &peer.credential,
+                    own_credential,
+                )?
+            };
+            peers.push(AccessPeer {
+                binding: peer.binding,
+                session_key,
+                name: peer.name,
+                role: peer.role,
+                online: peer.online,
+                addresses: peer.addresses,
+            });
+        }
+        let policy = AccessPolicy {
+            binding: self.binding,
+            role: self.role,
+            valid_for_ms: ACCESS_LEASE_MS,
+            peers,
+        };
+        policy
+            .validate(&policy.binding)
+            .map_err(|e| AppError::Internal(e.into()))?;
+        Ok(policy)
+    }
+}
+
 pub async fn policy(
     pool: &SqlitePool,
     secrets: &crate::crypto::SecretBox,
     authenticated: &Device,
     session: Option<&str>,
 ) -> AppResult<AccessPolicy> {
-    let installation_id = authenticated
-        .installation_id
-        .as_deref()
-        .ok_or(AppError::Unauthorized)?;
-    let own_credential = authenticated
-        .credential_hash
-        .as_deref()
-        .ok_or(AppError::Unauthorized)?;
+    let (installation, credential) = policy_authentication(authenticated)?;
     let mut tx = pool.begin().await?;
+    let view = read_policy(
+        &mut tx,
+        &authenticated.device_id,
+        installation,
+        credential,
+        session,
+        false,
+    )
+    .await?;
+    let full = view.shape.materialize(secrets, authenticated)?;
+    tx.commit().await?;
+    Ok(full)
+}
+
+pub(crate) async fn policy_projection(
+    pool: &SqlitePool,
+    authenticated: &Device,
+    session: &str,
+) -> AppResult<PolicyProjection> {
+    let (installation, credential) = policy_authentication(authenticated)?;
+    let mut tx = pool.begin().await?;
+    let view = read_policy(
+        &mut tx,
+        &authenticated.device_id,
+        installation,
+        credential,
+        Some(session),
+        true,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(view)
+}
+
+fn policy_authentication(authenticated: &Device) -> AppResult<(&str, &[u8])> {
+    Ok((
+        authenticated
+            .installation_id
+            .as_deref()
+            .ok_or(AppError::Unauthorized)?,
+        authenticated
+            .credential_hash
+            .as_deref()
+            .ok_or(AppError::Unauthorized)?,
+    ))
+}
+
+fn freshness_remaining_ms(seen: Option<i64>, now: i64) -> u16 {
+    let Some(seen) = seen else {
+        return 0;
+    };
+    let age = now.saturating_sub(seen).max(0);
+    let remaining = db::SESSION_FRESH_WINDOW_MICROS.saturating_sub(age).max(0);
+    u16::try_from(remaining / 1_000).unwrap_or(0)
+}
+
+async fn read_policy(
+    tx: &mut Transaction<'_, Sqlite>,
+    device_id: &str,
+    installation_id: &str,
+    own_credential: &[u8],
+    session: Option<&str>,
+    measure_freshness: bool,
+) -> AppResult<PolicyProjection> {
     let (own_role, managed_by_account): (String, bool) = sqlx::query_as(
         "SELECT d.role,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) \
          FROM devices d WHERE d.device_id=?1 AND d.installation_id=?2 AND d.credential_hash=?3 \
          AND d.revoked_at_micros IS NULL AND (?4 IS NULL OR d.session_id=?4)",
     )
-    .bind(&authenticated.device_id)
+    .bind(device_id)
     .bind(installation_id)
     .bind(own_credential)
     .bind(session)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?
     .ok_or(AppError::Unauthorized)?;
     let manager_id: String =
         sqlx::query_scalar("SELECT manager_id FROM manager_identity WHERE singleton=1")
-            .fetch_one(&mut *tx)
+            .fetch_one(&mut **tx)
             .await?;
     let manager_id =
         uuid::Uuid::parse_str(&manager_id).map_err(|e| AppError::Internal(e.into()))?;
@@ -298,7 +426,7 @@ pub async fn policy(
         })
     };
     let now = db::now_micros()?;
-    let own_binding = binding_of(&authenticated.device_id, installation_id)?;
+    let own_binding = binding_of(device_id, installation_id)?;
     let own_role = stored_role(&own_role)?;
     let rows: Vec<PolicyDevice> = sqlx::query_as(account_access_sql!(
         "SELECT d.device_id,d.name,d.role,d.installation_id,d.credential_hash,d.revoked_at_micros, \
@@ -310,25 +438,21 @@ pub async fn policy(
              UNION ALL SELECT controller_id FROM account_device_access WHERE ?2 AND NOT ?3 AND controlled_id=?1 \
          ) AND (?2 OR NOT EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id)) ORDER BY d.device_id"
     ))
-    .bind(&authenticated.device_id)
+    .bind(device_id)
     .bind(managed_by_account)
     .bind(own_role == InstanceRole::Controller)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
     let mut peers = Vec::with_capacity(rows.len());
+    let mut freshness = Vec::new();
     for device in rows {
         let peer_installation = device.installation_id.as_deref().ok_or_else(|| {
             AppError::Internal(anyhow::anyhow!("policy row lost installation id"))
         })?;
         let peer_binding = binding_of(&device.device_id, peer_installation)?;
-        let peer_credential = device.credential_hash.as_deref().ok_or_else(|| {
+        let credential = device.credential_hash.ok_or_else(|| {
             AppError::Internal(anyhow::anyhow!("policy row lost peer credential"))
         })?;
-        let session_key = if own_role == InstanceRole::Controller {
-            secrets.session_key(&own_binding, &peer_binding, own_credential, peer_credential)?
-        } else {
-            secrets.session_key(&peer_binding, &own_binding, peer_credential, own_credential)?
-        };
         let peer_role = stored_role(&device.role)?;
         let addresses = stored_addresses(device.addresses_json.as_deref(), peer_role)?;
         let online = db::session_is_online(
@@ -340,9 +464,26 @@ pub async fn policy(
         let fresh = device
             .addresses_at_micros
             .is_some_and(|at| now >= at && now - at < db::SESSION_FRESH_WINDOW_MICROS);
-        peers.push(AccessPeer {
+        if measure_freshness {
+            let online_for_ms = if online {
+                freshness_remaining_ms(device.last_seen_at_micros, now)
+            } else {
+                0
+            };
+            let addresses_for_ms = if online && fresh && !addresses.is_empty() {
+                freshness_remaining_ms(device.addresses_at_micros, now).min(online_for_ms)
+            } else {
+                0
+            };
+            freshness.push(PeerFreshness {
+                device_id: peer_binding.device_id,
+                online_for_ms,
+                addresses_for_ms,
+            });
+        }
+        peers.push(PolicyPeer {
             binding: peer_binding,
-            session_key,
+            credential,
             name: device.name,
             role: peer_role,
             online,
@@ -353,17 +494,12 @@ pub async fn policy(
             },
         });
     }
-    let policy = AccessPolicy {
+    let shape = PolicyShape {
         binding: own_binding,
         role: own_role,
-        valid_for_ms: ACCESS_LEASE_MS,
         peers,
     };
-    policy
-        .validate(&policy.binding)
-        .map_err(|e| AppError::Internal(e.into()))?;
-    tx.commit().await?;
-    Ok(policy)
+    Ok(PolicyProjection { shape, freshness })
 }
 
 #[cfg(test)]

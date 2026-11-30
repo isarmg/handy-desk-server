@@ -159,9 +159,18 @@ pub(crate) async fn touch_session(
     binding: &Binding,
     session: &str,
 ) -> AppResult<bool> {
+    touch_session_at(pool, binding, session, now_micros()?).await
+}
+
+pub(crate) async fn touch_session_at(
+    pool: &SqlitePool,
+    binding: &Binding,
+    session: &str,
+    observed_at: i64,
+) -> AppResult<bool> {
     Ok(sqlx::query(
         "UPDATE devices SET last_seen_at_micros=? WHERE device_id=? AND installation_id=? AND session_id=? AND revoked_at_micros IS NULL",
-    ).bind(now_micros()?).bind(binding.device_id.to_string()).bind(binding.installation_id.to_string())
+    ).bind(observed_at).bind(binding.device_id.to_string()).bind(binding.installation_id.to_string())
         .bind(session).execute(pool).await?.rows_affected() == 1)
 }
 
@@ -265,10 +274,24 @@ pub async fn rotate_authorization(
     authorization_code: &str,
     actor: &str,
 ) -> AppResult<String> {
+    rotate_authorization_affected(pool, secrets, id, authorization_code, actor, false)
+        .await
+        .map(|(code, _)| code)
+}
+
+pub(crate) async fn rotate_authorization_affected(
+    pool: &SqlitePool,
+    secrets: &SecretBox,
+    id: &str,
+    authorization_code: &str,
+    actor: &str,
+    collect: bool,
+) -> AppResult<(String, Vec<String>)> {
     validate_authorization_code(authorization_code)?;
     let encrypted = secrets.encrypt_client_authorization(id, authorization_code)?;
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let affected = policy_consumers(&mut tx, id, collect).await?;
     let changed = sqlx::query(
         "UPDATE devices SET enrollment_hash=?,authorization_code_enc=?,installation_id=NULL,\
         credential_hash=NULL,session_id=NULL,last_seen_at_micros=NULL,health_at_micros=NULL,\
@@ -293,7 +316,7 @@ pub async fn rotate_authorization(
     retire_operations_for_invalidation(&mut tx, id, now, "authorization_rotated").await?;
     audit(&mut tx, "device.authorization.rotate", id, actor, None).await?;
     tx.commit().await?;
-    Ok(authorization_code.to_owned())
+    Ok((authorization_code.to_owned(), affected))
 }
 
 async fn retire_operations_for_invalidation(
@@ -425,7 +448,23 @@ pub(crate) async fn revoke_with_affected_devices(
 ) -> AppResult<Vec<String>> {
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    // Collect IDs before the update because the account relation excludes revoked devices.
+    let affected = policy_consumers(&mut tx, id, true).await?;
+    if sqlx::query("UPDATE devices SET revoked_at_micros=?,credential_hash=NULL,enrollment_hash=NULL,session_id=NULL,updated_at_micros=? WHERE device_id=?")
+        .bind(now).bind(now).bind(id).execute(&mut *tx).await?.rows_affected()!=1 { return Err(AppError::NotFound("设备不存在".into())); }
+    retire_operations_for_invalidation(&mut tx, id, now, "device_revoked").await?;
+    audit(&mut tx, "device.revoke", id, actor, None).await?;
+    tx.commit().await?;
+    Ok(affected)
+}
+/// Select the installed target and the exactly corresponding policy peers.
+pub(crate) async fn policy_consumers(
+    tx: &mut Transaction<'_, Sqlite>,
+    id: &str,
+    collect: bool,
+) -> AppResult<Vec<String>> {
+    if !collect {
+        return Ok(Vec::new());
+    }
     let affected = sqlx::query_scalar(accounts::account_access_sql!(
         ", revoke_target AS ( \
              SELECT d.device_id,d.role,EXISTS(SELECT 1 FROM account_devices a WHERE a.device_id=d.device_id) AS account_managed \
@@ -443,16 +482,23 @@ pub(crate) async fn revoke_with_affected_devices(
            AND EXISTS(SELECT 1 FROM revoke_target WHERE account_managed AND role='controlled')"
     ))
     .bind(id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut **tx)
     .await?;
-    if sqlx::query("UPDATE devices SET revoked_at_micros=?,credential_hash=NULL,enrollment_hash=NULL,session_id=NULL,updated_at_micros=? WHERE device_id=?")
-        .bind(now).bind(now).bind(id).execute(&mut *tx).await?.rows_affected()!=1 { return Err(AppError::NotFound("设备不存在".into())); }
-    retire_operations_for_invalidation(&mut tx, id, now, "device_revoked").await?;
-    audit(&mut tx, "device.revoke", id, actor, None).await?;
-    tx.commit().await?;
     Ok(affected)
 }
+
 pub async fn delete_device(pool: &SqlitePool, id: &str, actor: &str) -> AppResult<()> {
+    delete_device_affected(pool, id, actor, false)
+        .await
+        .map(|_| ())
+}
+
+pub(crate) async fn delete_device_affected(
+    pool: &SqlitePool,
+    id: &str,
+    actor: &str,
+    collect: bool,
+) -> AppResult<Vec<String>> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM devices WHERE device_id=?)")
         .bind(id)
@@ -461,6 +507,7 @@ pub async fn delete_device(pool: &SqlitePool, id: &str, actor: &str) -> AppResul
     if !exists {
         return Err(AppError::NotFound("设备不存在".into()));
     }
+    let affected = policy_consumers(&mut tx, id, collect).await?;
     audit(
         &mut tx,
         "device.delete",
@@ -474,7 +521,7 @@ pub async fn delete_device(pool: &SqlitePool, id: &str, actor: &str) -> AppResul
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(affected)
 }
 pub async fn enroll(
     pool: &SqlitePool,
@@ -513,8 +560,17 @@ pub async fn authenticate_device(pool: &SqlitePool, credential: &str) -> AppResu
         .bind(token_hash(credential).as_slice()).fetch_optional(pool).await?.ok_or(AppError::DeviceCredentialRejected)
 }
 pub async fn unbind(pool: &SqlitePool, device: &Device) -> AppResult<()> {
+    unbind_affected(pool, device, false).await.map(|_| ())
+}
+
+pub(crate) async fn unbind_affected(
+    pool: &SqlitePool,
+    device: &Device,
+    collect: bool,
+) -> AppResult<Vec<String>> {
     let now = now_micros()?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let affected = policy_consumers(&mut tx, &device.device_id, collect).await?;
     let changed = sqlx::query("UPDATE devices SET installation_id=NULL,credential_hash=NULL,session_id=NULL,last_seen_at_micros=NULL,health_at_micros=NULL,capabilities_json=NULL,diagnostics_json=NULL,addresses_json=NULL,addresses_at_micros=NULL,updated_at_micros=? WHERE device_id=? AND installation_id=? AND credential_hash=? AND revoked_at_micros IS NULL")
         .bind(now).bind(&device.device_id).bind(&device.installation_id).bind(&device.credential_hash).execute(&mut *tx).await?.rows_affected();
     if changed != 1 {
@@ -523,7 +579,7 @@ pub async fn unbind(pool: &SqlitePool, device: &Device) -> AppResult<()> {
     retire_operations_for_invalidation(&mut tx, &device.device_id, now, "device_unbound").await?;
     audit(&mut tx, "device.unbind", &device.device_id, "client", None).await?;
     tx.commit().await?;
-    Ok(())
+    Ok(affected)
 }
 pub async fn binding(pool: &SqlitePool, device: &Device) -> AppResult<Binding> {
     Ok(Binding {
