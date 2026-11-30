@@ -8,4 +8,4 @@ Axum 提供编译进服务端的 React 网页。`http/accounts.rs` 接收网页�
 
 管理服务向设备提供授权和连接信息。原生会话完成双方身份校验，采集、媒体、硬件控制和输入经各自的串流通道传输。[设备管理协议](client-management-v4.md) · [账号与授权](access-control.md)
 
-SQLite 使用 schema revision 5 和 `application_version=v5`。安装工具为该版本准备新的 ROOT，初始化私有数据库、密钥和管理员。公网使用反向代理提供 HTTPS/WSS。[安装与维护](operations.md)
+SQLite 使用 schema revision 6 和 `application_version=v6`。安装工具为该版本准备新的 ROOT，初始化私有数据库、密钥和管理员。公网使用反向代理提供 HTTPS/WSS。[安装与维护](operations.md)

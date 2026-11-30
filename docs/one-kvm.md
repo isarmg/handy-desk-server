@@ -26,7 +26,7 @@ One-KVM 管理 owner 复用 XSCC 的管理客户端、受保护存储、恢复�
 
 ## 安装
 
-服务端使用 schema revision 5。创建新的 XSCS 安装根后，在管理员工作区创建配对实例并为 One-KVM 绑定。[服务部署](operations.md) · [One-KVM 原生与浏览器操作](https://github.com/isarmg/xscc/blob/main/one-kvm/docs/managed-kvm-operations.md)
+服务端使用 schema revision 6。创建新的 XSCS 安装根后，在管理员工作区创建配对实例并为 One-KVM 绑定。[服务部署](operations.md) · [One-KVM 原生与浏览器操作](https://github.com/isarmg/xscc/blob/main/one-kvm/docs/managed-kvm-operations.md)
 
 ## 验证边界
 

@@ -45,7 +45,7 @@ xscc 暴露 `ManagerConnection::access_policy()` watch 接收器。宿主每次�
 
 ## 安装
 
-账号系统使用 schema revision 5，部署时使用安装工具创建新的安装根和私有数据库。[部署说明](operations.md)
+账号系统使用 schema revision 6，部署时使用安装工具创建新的安装根和私有数据库。[部署说明](operations.md)
 
 ## 平台与角色
 

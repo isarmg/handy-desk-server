@@ -2,7 +2,7 @@
 
 XSCS 是 [XSCC 原生应用](https://github.com/isarmg/xscc)与 One-KVM 的管理服务。用户通过网页注册远控账号，在桌面或移动应用以账号密码登录。控制端可以访问同账号的在线被控设备，设备所有者可在网页的「访问设置」按接收账号逐台共享。
 
-服务运行于 Linux x86_64 GNU，入口是 `xscs --root ROOT`。ROOT 是由[安装工具](tools/installer/README.md)创建的物理绝对路径。当前账号系统使用 SQLite schema revision 5。部署该版本时准备新的安装根，设备管理协议使用 `xscs-management/4` 和 `/xscc/v4/`。
+服务运行于 Linux x86_64 GNU，入口是 `xscs --root ROOT`。ROOT 是由[安装工具](tools/installer/README.md)创建的物理绝对路径。当前账号系统使用 SQLite schema revision 6。部署该版本时准备新的安装根，设备管理协议使用 `xscs-management/4` 和 `/xscc/v4/`。
 
 XSCC 桌面应用包含控制和被控功能，Android、iOS 和 iPadOS 作为控制端。XSCC 桌面会话使用 Sunshine 和 Moonlight，One-KVM 提供独立的原生与浏览器连接方式。XSCS 处理身份、授权、连接地址及只读诊断。[设备协议](docs/client-management-v4.md) · [One-KVM](docs/one-kvm.md)
 
