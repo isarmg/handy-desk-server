@@ -86,9 +86,20 @@ pub async fn rules(pool: &SqlitePool, id: &str) -> AppResult<AccessRules> {
 pub async fn replace_rules(
     pool: &SqlitePool,
     id: &str,
-    mut request: UpdateAccessRules,
+    request: UpdateAccessRules,
     actor: &str,
 ) -> AppResult<AccessRules> {
+    replace_rules_with_previous_peers(pool, id, request, actor)
+        .await
+        .map(|(rules, _)| rules)
+}
+
+pub(crate) async fn replace_rules_with_previous_peers(
+    pool: &SqlitePool,
+    id: &str,
+    mut request: UpdateAccessRules,
+    actor: &str,
+) -> AppResult<(AccessRules, Vec<String>)> {
     if request.peer_ids.len() > MAX_ACCESS_PEERS {
         return Err(AppError::BadRequest(format!(
             "每个实例最多允许 {MAX_ACCESS_PEERS} 个对端"
@@ -111,7 +122,8 @@ pub async fn replace_rules(
     if revoked_at.is_some() {
         return Err(AppError::Conflict("已撤销实例不能设置授权".into()));
     }
-    if rules_in(&mut tx, id).await?.revision != request.expected_revision {
+    let previous = rules_in(&mut tx, id).await?;
+    if previous.revision != request.expected_revision {
         return Err(AppError::Conflict(
             "授权已被其他页面修改，请重新读取后保存".into(),
         ));
@@ -167,7 +179,7 @@ pub async fn replace_rules(
     )
     .await?;
     tx.commit().await?;
-    Ok(result)
+    Ok((result, previous.peer_ids))
 }
 
 /// Persist one validated heartbeat atomically, fencing superseded or revoked sessions.

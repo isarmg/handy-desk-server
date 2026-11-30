@@ -516,6 +516,120 @@ async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
 }
 
 #[tokio::test]
+async fn admin_device_access_wakes_only_changed_policy_consumers() {
+    use futures_util::FutureExt;
+    use xscs_protocol::InstanceRole;
+
+    let state = test_state().await;
+    crate::test_support::seed_administrator(
+        &state.administrator_service,
+        "admin",
+        "correct horse battery staple",
+        u64::try_from(db::now_micros().unwrap()).unwrap(),
+    )
+    .await
+    .unwrap();
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let login = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .body(Body::from(
+                    r#"{"username":"admin","password":"correct horse battery staple"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::OK);
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let body: Value =
+        serde_json::from_slice(&login.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let csrf = body["csrf_token"].as_str().unwrap();
+
+    let mut ids = Vec::new();
+    for (name, role) in [
+        ("Controller", InstanceRole::Controller),
+        ("Removed", InstanceRole::Controlled),
+        ("Retained", InstanceRole::Controlled),
+        ("Added", InstanceRole::Controlled),
+        ("Other controller", InstanceRole::Controller),
+    ] {
+        let ticket = db::create_device(&state.pool, &state.secrets, name, role, "admin")
+            .await
+            .unwrap();
+        ids.push(ticket.device.id);
+    }
+    let [controller, removed, retained, added, other]: [String; 5] = ids.try_into().unwrap();
+    let wakes = [&controller, &removed, &retained, &added, &other]
+        .map(|id| state.operations.wake_for_device(id));
+    let take_wakes = || -> [bool; 5] {
+        std::array::from_fn(|index| wakes[index].notified().now_or_never().is_some())
+    };
+    let path = format!("/api/v1/rustdesk/devices/{controller}/access");
+    let replace = |peers: &[&str], revision: &str| {
+        app.clone().oneshot(
+            Request::put(path.as_str())
+                .header(header::COOKIE, cookie.as_str())
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .header(xcss::admin_auth::CSRF_HEADER, csrf)
+                .body(Body::from(
+                    serde_json::json!({"peer_ids": peers, "expected_revision": revision})
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+    };
+
+    let initial = crate::access::rules(&state.pool, &controller)
+        .await
+        .unwrap();
+    let response = replace(&[&removed, &retained], &initial.revision)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    let current: crate::access::AccessRules =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(take_wakes(), [true, true, true, false, false]);
+
+    for (peers, revision, expected) in [
+        ([&retained, &removed], &current.revision, StatusCode::OK),
+        ([&retained, &added], &initial.revision, StatusCode::CONFLICT),
+        ([&added, &other], &current.revision, StatusCode::BAD_REQUEST),
+    ] {
+        let response = replace(&[peers[0].as_str(), peers[1].as_str()], revision)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(take_wakes(), [false; 5]);
+        let stored = crate::access::rules(&state.pool, &controller)
+            .await
+            .unwrap();
+        assert_eq!(stored.revision, current.revision);
+    }
+
+    let response = replace(&[&retained, &added], &current.revision)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(take_wakes(), [true, true, false, true, false]);
+}
+
+#[tokio::test]
 async fn grant_capacity_preserves_first_controller_sign_in() {
     use crate::db::accounts;
     use serde_json::json;

@@ -91,11 +91,21 @@ async fn update_device_access(
     ContractPath(id): ContractPath<String>,
     ContractJson(value): ContractJson<crate::access::UpdateAccessRules>,
 ) -> AppResult<Response> {
-    Ok((
-        [("cache-control", "no-store")],
-        Json(crate::access::replace_rules(&state.pool, &id, value, &actor.subject).await?),
-    )
-        .into_response())
+    let (rules, previous_peers) =
+        crate::access::replace_rules_with_previous_peers(&state.pool, &id, value, &actor.subject)
+            .await?;
+    if previous_peers != rules.peer_ids {
+        state.operations.wake_for_device(&id).notify_one();
+        for (peers, others) in [
+            (&previous_peers, &rules.peer_ids),
+            (&rules.peer_ids, &previous_peers),
+        ] {
+            for peer_id in peers.iter().filter(|peer| !others.contains(peer)) {
+                state.operations.wake_for_device(peer_id).notify_one();
+            }
+        }
+    }
+    Ok(([("cache-control", "no-store")], Json(rules)).into_response())
 }
 async fn update_device_authorization(
     State(state): State<WorkerState>,
