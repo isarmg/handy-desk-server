@@ -113,7 +113,8 @@ export default function AdminWorkspace({ session, onExpired }) {
   const [creating, setCreating] = useState(false);
   const [revision, setRevision] = useState(0);
   const { data, error, loading } = useResource(ADMIN_DEVICES, session, isDeviceList, revision, onExpired, 5000);
-  const selected = data?.find(device => device.id === location.id);
+  const detailsPage = location.page === 'details';
+  const selected = detailsPage ? data?.find(device => device.id === location.id) : undefined;
 
   useEffect(() => {
     const onChange = () => setLocation(route());
@@ -126,22 +127,22 @@ export default function AdminWorkspace({ session, onExpired }) {
   return <>
     <nav className="tabs workspace-nav" aria-label="管理员导航">
       <a href="#instances" className="tab" aria-current={location.page === 'instances' ? 'page' : undefined}>实例</a>
-      {location.page === 'details' && <a href={`#details/${location.id}`} className="tab" aria-current="page">详细信息</a>}
+      {detailsPage && <a href={`#details/${location.id}`} className="tab" aria-current="page">详细信息</a>}
       <a href="#account" className="tab" aria-current={location.page === 'account' ? 'page' : undefined}>账号设置</a>
     </nav>
     {location.page === 'account' ? <><h1>账号设置</h1><AdminAccount session={session} onExpired={onExpired} /></> : <>
-      <div className="page-heading"><h1>{location.page === 'details' ? '实例详情' : '实例管理'}</h1>
+      <div className="page-heading"><h1>{detailsPage ? '实例详情' : '实例管理'}</h1>
         <div className="actions"><button type="button" onClick={refresh}>刷新</button>
           <button type="button" className="primary" onClick={() => { setCreating(true); window.location.hash = 'instances'; }}>新建实例</button></div>
       </div>
       <Failure error={error} />
       {location.page === 'instances' && creating && <CreateDevice session={session} onExpired={onExpired} onCancel={() => setCreating(false)}
         onCreated={value => { setCreating(false); window.location.hash = `details/${value.device.id}`; refresh(); }} />}
-      {location.page === 'details' ? selected ?
+      {detailsPage && selected ?
         <DeviceDetails key={selected.id} device={selected} devices={data} session={session} onExpired={onExpired} refresh={refresh} /> :
-        <p className="muted" role="status">{loading || data === null ? '正在读取实例…' : '实例不存在。'}</p> :
-        data === null ? <p className="muted" role="status">正在读取实例…</p> : <DeviceTable devices={data} session={session}
-          onExpired={onExpired} onRemoved={refresh} />}
+        !detailsPage && data !== null ? <DeviceTable devices={data} session={session} onExpired={onExpired} onRemoved={refresh} /> :
+        loading ? <p className="muted" role="status">正在读取实例…</p> :
+        !error && data !== null && <p className="muted" role="status">实例不存在。</p>}
     </>}
   </>;
 }

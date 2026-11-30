@@ -87,7 +87,7 @@ async function accountScenario(page, url) {
 
 async function adminScenario(page, url) {
   let devices = [host, controller, accountHost], operations = [], accessRevision = 0, allowed = [], diagnosisKey;
-  let omitOwnership = true;
+  let omitOwnership = true, inventoryUnavailable = false;
   let accessReload;
   const created = { ...host, id: 'new-host', name: '新电脑', diagnostics: null, capabilities: null, registered: false, pairing_pending: true, client_online: false, addresses: [], addresses_at_micros: null };
   const access = () => ({ peer_ids: allowed, revision: accessRevision.toString(16).padStart(64, '0') });
@@ -102,6 +102,7 @@ async function adminScenario(page, url) {
         devices = [...devices, created];
         return route.fulfill({ status: 201, json: { device: created, manager_id: 'manager', token: 'b'.repeat(36) } });
       }
+      if (inventoryUnavailable) return route.fulfill(jsonError(503, 'unavailable'));
       return route.fulfill({ json: omitOwnership ? [{ ...host, account_managed: undefined }] : devices });
     }
     if (path.endsWith('/authorization')) return route.fulfill({ json: { manager_id: 'manager', device_id: created.id, authorization_code: 'b'.repeat(36) } });
@@ -139,7 +140,14 @@ async function adminScenario(page, url) {
 
   await page.goto(url);
   await expect(page.getByRole('alert')).toContainText('服务器返回了无法识别的数据');
+  const loadingInventory = page.getByText('正在读取实例…', { exact: true });
+  await expect(loadingInventory).toHaveCount(0);
   await expect(page.getByRole('link', { name: host.name })).toHaveCount(0);
+  await page.goto(new URL('#details/' + host.id, url).href);
+  await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('服务器返回了无法识别的数据');
+  await expect(loadingInventory).toHaveCount(0);
+  await page.getByRole('link', { name: '实例', exact: true }).click();
   omitOwnership = false;
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await page.getByRole('link', { name: accountHost.name }).click();
@@ -168,6 +176,18 @@ async function adminScenario(page, url) {
   await expect(page.getByText('b'.repeat(36))).toBeVisible();
   await page.getByRole('button', { name: '隐藏实例密码' }).click();
   await expect(page.getByText('b'.repeat(36))).toHaveCount(0);
+  inventoryUnavailable = true;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('操作失败，请检查服务器连接后重试');
+  await expect(page.getByRole('button', { name: '显示实例密码' })).toBeVisible();
+  await page.getByRole('link', { name: '实例', exact: true }).click();
+  await expect(page.getByRole('link', { name: created.name })).toBeVisible();
+  await page.goto(new URL('#details/unlisted-fixture', url).href);
+  await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('操作失败，请检查服务器连接后重试');
+  await expect(page.getByText('实例不存在。', { exact: true })).toHaveCount(0);
+  await page.goto(new URL('#details/' + created.id, url).href);
+  inventoryUnavailable = false;
   devices = devices.filter(device => device.id !== created.id);
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.getByText('实例不存在。')).toBeVisible();
