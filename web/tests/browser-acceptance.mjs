@@ -331,7 +331,7 @@ async function adminScenario(page, url) {
     }
     if (path.endsWith('/tasks')) {
       if (request.method() === 'GET') return route.fulfill(tasksUnavailable && path.endsWith('/host/tasks')
-        ? jsonError(503, 'unavailable') : { json: operations });
+        ? jsonError(503, 'unavailable') : { json: operations.filter(item => path.endsWith(`/${item.device_id}/tasks`)) });
       const key = request.headers()['idempotency-key'];
       assert.ok(key);
       assert.deepEqual(request.postDataJSON(), { kind: 'read_diagnostics' });
@@ -340,8 +340,9 @@ async function adminScenario(page, url) {
         return route.fulfill(jsonError(503, 'unavailable'));
       }
       assert.equal(key, diagnosisKey);
-      const operation = { operation_id: 'op_test', device_id: host.id, action: 'rustdesk.diagnostics.read', state: 'succeeded', created_at_server: '2026-11-29T12:00:00Z', result: { kind: 'diagnostics_read', snapshot: diagnostics }, reconciliation: null };
+      const operation = { operation_id: 'op_test', device_id: host.id, action: 'rustdesk.diagnostics.read', state: 'pending', created_at_server: '2026-11-29T12:00:00Z', result: null, reconciliation: null };
       operations = [operation];
+      tasksUnavailable = true;
       return route.fulfill({ status: 202, json: operation });
     }
     throw new Error(`Unexpected admin API request ${path}`);
@@ -476,10 +477,27 @@ async function adminScenario(page, url) {
   await expect(peer).toBeChecked();
   await expect(saveAccess).toBeEnabled();
   const diagnose = page.getByRole('button', { name: '读取主机诊断' });
+  const taskHistory = taskPanel.getByRole('table', { name: '最近 50 条任务记录' });
   await diagnose.click();
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(taskPanel.getByRole('alert')).toBeVisible();
+  await expect(taskHistory).toHaveCount(0);
+  const failedTaskRefresh = page.waitForResponse(response => taskPath.test(response.url()) && response.status() === 503);
   await diagnose.click();
-  await expect(page.getByRole('table', { name: '最近 50 条任务记录' })).toContainText('成功');
+  await failedTaskRefresh;
+  await expect(taskHistory).toContainText('排队中');
+  await expect(taskPanel.getByRole('alert')).toBeVisible();
+  operations = operations.map(item => ({ ...item, state: 'succeeded', result: { kind: 'diagnostics_read', snapshot: diagnostics } }));
+  tasksUnavailable = false;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(taskHistory).toContainText('成功');
+  await expect(taskHistory.getByRole('row')).toHaveCount(2);
+  await expect(taskPanel.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('link', { name: '返回实例列表' }).click();
+  await inventory.getByRole('link', { name: renamedAccountHost }).click();
+  await expect(taskPanel.getByText('暂无诊断任务。')).toBeVisible();
+  await expect(taskHistory).toHaveCount(0);
+  await page.getByRole('link', { name: '返回实例列表' }).click();
+  await inventory.getByRole('link', { name: host.name }).click();
 
   const basicInfo = page.getByRole('region', { name: '基本信息' });
   const instanceName = basicInfo.getByLabel('实例名称');

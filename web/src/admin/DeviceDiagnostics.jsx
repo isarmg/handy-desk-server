@@ -1,18 +1,18 @@
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { isOperation, isOperations } from '../api/contracts.js';
 import { useAction, useResource } from '../api/hooks.js';
 import { request } from '../api/request.js';
 import { dateLabel } from '../components/DeviceFields.jsx';
 import { Failure } from '../components/Failure.jsx';
 
+const recentLimit = 50;
 const operationLabels = {
   pending: '排队中', running: '执行中', succeeded: '成功', failed: '失败',
   unknown: '等待核对', dead_letter: '需要处理', resolved: '已核对',
 };
 
 export default function DeviceDiagnostics({ device, path, session, onExpired, refreshRevision }) {
-  const [revision, setRevision] = useState(0);
-  const data = useResource(`${path}/tasks?recent=50`, session, isOperations, revision + refreshRevision, onExpired, 5000);
+  const data = useResource(`${path}/tasks?recent=${recentLimit}`, session, isOperations, refreshRevision, onExpired, 5000);
   const { run, busy, error } = useAction(onExpired);
   const pendingKey = useRef(null);
   const supported = device.role === 'controlled' && device.client_online && device.registered && !device.revoked
@@ -21,15 +21,17 @@ export default function DeviceDiagnostics({ device, path, session, onExpired, re
     <div className="section-heading"><h2 id="diagnostics-title">诊断任务与结果</h2>
       <button type="button" disabled={busy || !supported} onClick={() => void run(async () => {
         pendingKey.current ??= `diagnostics-${Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')}`;
-        await request(`${path}/tasks`, { session, method: 'POST', valid: isOperation,
+        const accepted = await request(`${path}/tasks`, { session, method: 'POST',
+          valid: value => isOperation(value) && value.device_id === device.id,
           idempotencyKey: pendingKey.current, body: { kind: 'read_diagnostics' } });
         pendingKey.current = null;
-        setRevision(value => value + 1);
+        data.updateAndReload(current => current?.some(item => item.operation_id === accepted.operation_id) ? current
+          : [accepted, ...(current ?? []).slice(0, recentLimit - 1)]);
       })}>读取主机诊断</button></div>
     <Failure error={error || data.error} />
     {!supported && <p className="muted">被控端完成接入并上线后，可以读取主机诊断。</p>}
     {data.data === null ? data.loading && <p className="muted" role="status">正在读取任务…</p> : !data.data.length ? <p className="muted">暂无诊断任务。</p> :
-      <div className="table-scroll"><table aria-label="最近 50 条任务记录">
+      <div className="table-scroll"><table aria-label={`最近 ${recentLimit} 条任务记录`}>
         <thead><tr><th>时间</th><th>操作</th><th>状态</th><th>结果</th></tr></thead>
         <tbody>{data.data.map(operation => {
           const report = operation.reconciliation || operation.result;
