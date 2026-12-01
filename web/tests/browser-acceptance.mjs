@@ -180,8 +180,9 @@ async function adminScenario(page, url) {
   let devices = [host, controller, accountHost], operations = [], accessRevision = 0, allowed = [], diagnosisKey;
   let omitOwnership = true, inventoryUnavailable = false;
   let tasksUnavailable = true;
-  let accessReload;
+  let accessReload, lateCreation;
   const created = { ...host, id: 'new-host', name: '新电脑', diagnostics: null, capabilities: null, registered: false, pairing_pending: true, client_online: false, addresses: [], addresses_at_micros: null };
+  const lateDevice = { ...created, id: 'late-host', name: '备用工作站' };
   const access = () => ({ peer_ids: allowed, revision: accessRevision.toString(16).padStart(64, '0') });
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
@@ -200,10 +201,12 @@ async function adminScenario(page, url) {
     }
     if (path === '/api/v1/rustdesk/devices') {
       if (request.method() === 'POST') {
-        assert.deepEqual(request.postDataJSON(), { name: created.name, role: 'controlled', backend: 'rustdesk' });
-        devices = [...devices, created];
-        inventoryUnavailable = true;
-        return route.fulfill({ status: 201, json: { device: created, manager_id: 'manager', token: 'b'.repeat(36) } });
+        const device = lateCreation ? lateDevice : created;
+        assert.deepEqual(request.postDataJSON(), { name: device.name, role: 'controlled', backend: 'rustdesk' });
+        await lateCreation;
+        devices = [...devices, device];
+        inventoryUnavailable = device === created;
+        return route.fulfill({ status: 201, json: { device, manager_id: 'manager', token: 'b'.repeat(36) } });
       }
       if (inventoryUnavailable) return route.fulfill(jsonError(503, 'unavailable'));
       return route.fulfill({ json: omitOwnership ? [{ ...host, account_managed: undefined }] : devices });
@@ -381,6 +384,30 @@ async function adminScenario(page, url) {
   await diagnose.click();
   await expect(page.getByRole('table', { name: '最近 50 条任务记录' })).toContainText('成功');
 
+  let finishLateCreation;
+  lateCreation = new Promise(resolve => { finishLateCreation = resolve; });
+  try {
+    await createTrigger.click();
+    await createPanel.getByLabel('实例名称').fill(lateDevice.name);
+    const creating = page.waitForRequest(request =>
+      new URL(request.url()).pathname === '/api/v1/rustdesk/devices' && request.method() === 'POST');
+    await createPanel.getByRole('button', { name: '创建实例并生成密码' }).click();
+    await creating;
+    await page.getByRole('link', { name: '账号设置' }).click();
+    await page.getByLabel('管理员邮箱').fill('draft@example.test');
+    const refreshed = page.waitForResponse(async response =>
+      new URL(response.url()).pathname === '/api/v1/rustdesk/devices'
+      && response.request().method() === 'GET' && response.ok()
+      && (await response.json()).some(device => device.id === lateDevice.id));
+    finishLateCreation();
+    await refreshed;
+    await expect(page).toHaveURL(/#account$/);
+    await expect(page.getByLabel('管理员邮箱')).toHaveValue('draft@example.test');
+  } finally {
+    finishLateCreation();
+  }
+  await page.getByRole('link', { name: '实例', exact: true }).click();
+  await expect(page.getByRole('link', { name: lateDevice.name })).toBeVisible();
   await page.getByRole('link', { name: '账号设置' }).click();
   const email = page.getByLabel('管理员邮箱');
   const newPassword = page.getByLabel('新密码（可选）');

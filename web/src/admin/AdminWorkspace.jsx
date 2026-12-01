@@ -21,9 +21,13 @@ function CreateDevice({ session, onExpired, onCreated, onCancel }) {
     <Failure error={error} />
     <form className="stack" onSubmit={event => {
       event.preventDefault();
-      void run(async () => onCreated(await request(ADMIN_DEVICES, {
-        session, method: 'POST', valid: isEnrollment, body: { name: name.trim(), role, backend },
-      })));
+      const form = event.currentTarget;
+      void run(async () => {
+        const { device } = await request(ADMIN_DEVICES, {
+          session, method: 'POST', valid: isEnrollment, body: { name: name.trim(), role, backend },
+        });
+        onCreated(device, form.isConnected);
+      });
     }}>
       <div className="fields">
         <label>实例名称<input required maxLength={32} disabled={busy} value={name} onChange={event => setName(event.target.value)} /></label>
@@ -130,8 +134,9 @@ export default function AdminWorkspace({ session, onExpired }) {
   }, []);
 
   function refresh() { setRevision(value => value + 1); }
-  function created({ device }) {
+  function created(device, openDetails) {
     updateAndReload(current => current?.some(item => item.id === device.id) ? current : [...(current ?? []), device]);
+    if (!openDetails || route().page !== 'instances') return;
     setCreating(false);
     window.location.hash = `details/${device.id}`;
   }
