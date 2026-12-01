@@ -7,7 +7,7 @@ import { Failure } from '../components/Failure.jsx';
 import { AccessEditor, Enrollment } from './DeviceAccess.jsx';
 import DeviceDiagnostics from './DeviceDiagnostics.jsx';
 
-function BasicInfo({ device, path, session, onExpired, refresh }) {
+function BasicInfo({ device, path, session, onExpired, onRenamed }) {
   const [draft, setDraft] = useState(null);
   const { run, busy, error } = useAction(onExpired);
   const name = draft ?? device.name;
@@ -21,8 +21,8 @@ function BasicInfo({ device, path, session, onExpired, refresh }) {
       event.preventDefault();
       void run(async () => {
         const saved = await request(path, { method: 'PATCH', session, body: { name: name.trim() }, valid: isDevice });
-        setDraft(saved.name);
-        refresh();
+        onRenamed(saved);
+        setDraft(null);
       });
     }}>
       <label>实例名称<input required maxLength={32} disabled={busy || device.revoked} value={name} onChange={event => setDraft(event.target.value)} /></label>
@@ -41,13 +41,13 @@ function BasicInfo({ device, path, session, onExpired, refresh }) {
   </section>;
 }
 
-export default function DeviceDetails({ device, devices, session, onExpired, refresh, refreshRevision }) {
+export default function DeviceDetails({ device, devices, session, onExpired, refresh, refreshRevision, onRenamed }) {
   const path = `${ADMIN_DEVICES}/${encodeURIComponent(device.id)}`;
   const common = { device, path, session, onExpired };
   return <div className="stack">
     <a href="#instances">返回实例列表</a>
     <div className="details-grid">
-      <BasicInfo {...common} refresh={refresh} />
+      <BasicInfo {...common} onRenamed={onRenamed} />
       <Enrollment {...common} refresh={refresh} />
     </div>
     {device.account_managed === false && <AccessEditor {...common} devices={devices} />}

@@ -183,6 +183,7 @@ async function adminScenario(page, url) {
   let accessReload, lateCreation;
   const created = { ...host, id: 'new-host', name: '新电脑', diagnostics: null, capabilities: null, registered: false, pairing_pending: true, client_online: false, addresses: [], addresses_at_micros: null };
   const lateDevice = { ...created, id: 'late-host', name: '备用工作站' };
+  const renamedHost = '办公室工作站';
   const access = () => ({ peer_ids: allowed, revision: accessRevision.toString(16).padStart(64, '0') });
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
@@ -215,6 +216,13 @@ async function adminScenario(page, url) {
       assert.ok(devices.some(device => device.id === created.id));
       devices = devices.filter(device => device.id !== created.id);
       return route.fulfill({ status: 204 });
+    }
+    if (path === `/api/v1/rustdesk/devices/${host.id}` && request.method() === 'PATCH') {
+      assert.deepEqual(request.postDataJSON(), { name: renamedHost });
+      const device = { ...host, name: renamedHost };
+      devices = devices.map(current => current.id === device.id ? device : current);
+      inventoryUnavailable = true;
+      return route.fulfill({ json: device });
     }
     if (path.endsWith('/authorization')) return route.fulfill({ json: { manager_id: 'manager', device_id: created.id, authorization_code: 'b'.repeat(36) } });
     if (path.endsWith('/access')) {
@@ -383,6 +391,23 @@ async function adminScenario(page, url) {
   await expect(page.getByRole('alert')).toBeVisible();
   await diagnose.click();
   await expect(page.getByRole('table', { name: '最近 50 条任务记录' })).toContainText('成功');
+
+  const basicInfo = page.getByRole('region', { name: '基本信息' });
+  const instanceName = basicInfo.getByLabel('实例名称');
+  const saveName = basicInfo.getByRole('button', { name: '保存名称' });
+  await instanceName.fill(renamedHost);
+  await saveName.click();
+  await expect(page.getByRole('alert')).toContainText('操作失败，请检查服务器连接后重试');
+  await expect(instanceName).toHaveValue(renamedHost);
+  await expect(saveName).toBeDisabled();
+  await page.getByRole('link', { name: '实例', exact: true }).click();
+  await expect(inventory.getByRole('link', { name: renamedHost })).toBeVisible();
+  const latestHostName = '办公室主机';
+  devices = devices.map(device => device.id === host.id ? { ...device, name: latestHostName } : device);
+  inventoryUnavailable = false;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(inventory.getByRole('link', { name: latestHostName })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
 
   let finishLateCreation;
   lateCreation = new Promise(resolve => { finishLateCreation = resolve; });
