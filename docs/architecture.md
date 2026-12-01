@@ -1,11 +1,7 @@
-# 系统架构
+# 账号服务架构
 
-Handy Desk Server 管理账号、设备身份、连接地址、受限诊断、任务结果和审计。账号所有者给接收账号逐台共享自己的被控设备。管理员另外维护服务及显式创建的配对实例，包括 One-KVM。
+Handy Desk Server 管理普通用户的注册、认证与会话。管理员通过独立会话创建、列出和删除普通用户，并可更新自己的管理员凭据。
 
-`crates/protocol` 定义 `device-management/4`、WebSocket 子协议 `device-management.v4` 和 `/device-management/v4/` 设备入口。设备 Hello 携带 `backend` 和 `role`，服务端对照已登记实例校验。`rustdesk` 是 Handy Desk 原生设备的管理协议标识，`one_kvm` 标识 One-KVM 实例。Handy Desk 原生连接协商实际串流类型，桌面会话使用 Sunshine 和 Moonlight。
+Axum 提供内嵌的 React 网页和 HTTP API。`http/accounts.rs` 处理两组账号入口，`db/accounts.rs` 管理 SQLite 用户与会话。管理员认证、CSRF、安装和离线维护沿用仓库内的基础库。
 
-Axum 提供编译进服务端的 React 网页。`http/accounts.rs` 接收网页账号操作和原生登录登记，`http/clients.rs` 处理设备 HTTPS/WSS，`access` 发布实时授权，`db` 管理账号和设备事务，`operations` 收存持久任务结果。只读诊断使用 `management-task/2` 的持久任务格式。
-
-管理服务向设备提供授权和连接信息。原生会话完成双方身份校验，采集、媒体、硬件控制和输入经各自的串流通道传输。[设备管理协议](client-management-v4.md) · [账号与授权](access-control.md)
-
-SQLite 使用 schema revision 6 和 `application_version=v6`。安装工具为该版本准备新的 ROOT，初始化私有数据库、密钥和管理员。公网使用反向代理提供 HTTPS/WSS。[安装与维护](operations.md)
+被控端发布自己的 IP 或域名，并维护当前设备的共享用户。管理通道依据设备归属和共享关系向获准的控制端提供地址及会话许可。控制端直连时与被控端验证授权证明，后续桌面会话由 Sunshine 和 Moonlight 直接传输。[账号 API](access-control.md) · [设备管理协议](client-management-v4.md) · [Handy Desk](https://github.com/isarmg/handy-desk)

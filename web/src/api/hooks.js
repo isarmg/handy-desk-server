@@ -23,7 +23,7 @@ export function useAction(onExpired) {
   return { run, busy, error, clearError: () => setError(null) };
 }
 
-export function useResource(path, session, valid, revision, onExpired, interval = 0) {
+export function useResource(path, session, valid, onExpired) {
   const [resource, setResource] = useState({ data: null, error: null, loading: true });
   const [reload, setReload] = useState(0);
   const activeRead = useRef(null);
@@ -32,30 +32,21 @@ export function useResource(path, session, valid, revision, onExpired, interval 
     setResource(previous => ({ ...previous, loading: true }));
     const controller = new AbortController();
     activeRead.current = controller;
-    let timer;
-    async function load() {
-      try {
-        const data = await request(path, { session, valid, signal: controller.signal });
+    request(path, { session, valid, signal: controller.signal })
+      .then(data => {
         if (!controller.signal.aborted) setResource({ data, error: null, loading: false });
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          if (error.status === 401) onExpired();
-          else setResource(previous => ({ ...previous, error, loading: false }));
-        }
-      } finally {
-        if (interval && !controller.signal.aborted) timer = setTimeout(load, interval);
-      }
-    }
-    void load();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [path, session, valid, revision, onExpired, interval, reload]);
-  function updateAndReload(update) {
+      })
+      .catch(error => {
+        if (controller.signal.aborted) return;
+        if (error.status === 401) onExpired();
+        else setResource(previous => ({ ...previous, error, loading: false }));
+      });
+    return () => controller.abort();
+  }, [path, session, valid, onExpired, reload]);
+  function refresh(update) {
     activeRead.current?.abort();
-    setResource(previous => ({ ...previous, data: update(previous.data), loading: true }));
+    setResource(previous => ({ ...previous, data: update ? update(previous.data) : previous.data, loading: true }));
     setReload(value => value + 1);
   }
-  return { ...resource, updateAndReload };
+  return { ...resource, refresh };
 }

@@ -36,3 +36,7 @@ def committed_file(root, revision, relative):
     if current != original:
         raise ValueError('runtime input differs from its original product source revision')
     return current
+
+
+def source_url(_root, revision, relative):
+    return f'https://raw.githubusercontent.com/isarmg/handy-desk-server/{revision}/{sbom.relative(relative)}'

@@ -1,46 +1,10 @@
-import { Activity, useState } from 'react';
-import { isDeviceList } from '../api/contracts.js';
-import { useResource } from '../api/hooks.js';
-import { ACCOUNT } from '../api/request.js';
-import { AddressList, DeviceStatus, dateFromMicros, deviceRole } from '../components/DeviceFields.jsx';
-import { Failure } from '../components/Failure.jsx';
-import SharingEditor from './SharingEditor.jsx';
+import WorkspaceLayout from '../components/WorkspaceLayout.jsx';
 
-function Devices({ devices }) {
-  return <div className="table-scroll"><table aria-label="我的设备">
-    <thead><tr><th>设备</th><th>角色</th><th>状态</th><th>连接地址</th><th>最近连接</th></tr></thead>
-    <tbody>{devices.map(device => <tr key={device.id}>
-      <td><strong>{device.name}</strong></td><td>{deviceRole(device)}</td>
-      <td><DeviceStatus device={device} /></td><td><AddressList device={device} /></td>
-      <td>{dateFromMicros(device.last_seen_at_micros)}</td>
-    </tr>)}</tbody>
-  </table></div>;
-}
-
-export default function AccountWorkspace({ session, onExpired }) {
-  const [page, setPage] = useState('devices');
-  const [revision, setRevision] = useState(0);
-  const { data, error, loading } = useResource(`${ACCOUNT}/devices`, session, isDeviceList, revision, onExpired, 5000);
-  return <>
-    <nav className="tabs workspace-nav" aria-label="账号管理">
-      <button type="button" className="tab" aria-pressed={page === 'devices'} onClick={() => setPage('devices')}>我的设备</button>
-      <button type="button" className="tab" aria-pressed={page === 'sharing'} onClick={() => setPage('sharing')}>访问设置</button>
-    </nav>
-    <div className="page-heading"><h1>{page === 'devices' ? '我的设备' : '访问设置'}</h1>
-      <button type="button" onClick={() => setRevision(value => value + 1)}>刷新</button>
-    </div>
-    <Failure error={error} />
-    <div className="device-list-status" role="status" aria-atomic="true">
-      {data === null && loading && <p className="muted">正在读取设备…</p>}
-      {page === 'devices' && data?.length === 0 && <section className="card">
-        <p className="muted">在客户端登录此账号后，设备将显示在这里。</p>
-      </section>}
-    </div>
-    {data !== null && <>
-      {page === 'devices' && data.length > 0 && <section className="card"><Devices devices={data} /></section>}
-      <Activity mode={page === 'sharing' ? 'visible' : 'hidden'}>
-        <SharingEditor session={session} devices={data} onExpired={onExpired} refresh={revision} />
-      </Activity>
-    </>}
-  </>;
+export default function AccountWorkspace({ session, onLogout, onExpired }) {
+  return <WorkspaceLayout session={session} onLogout={onLogout} onExpired={onExpired}>
+    <div className="page-heading"><h1>我的账号</h1></div>
+    <section className="card" aria-label="账号信息">
+      <dl><dt>账号邮箱</dt><dd>{session.username}</dd></dl>
+    </section>
+  </WorkspaceLayout>;
 }

@@ -12,7 +12,7 @@ cargo test --locked --workspace --all-targets -- --test-threads=2
 
 Axum 在构建时嵌入 `web/dist`。使用 `npm --prefix web run dev` 启动 Vite 开发服务器，使用 `npm --prefix web run test:browser` 验收页面。浏览器测试准备步骤见 [React 管理网页](web.md)，安装包资源验证见 [Web 发行校验](web-release.md)。
 
-设备管理协议在 `crates/protocol`。修改 HTTP/WSS 合同时，同时核对独立 Handy Desk Server 和 Handy Desk 集成树的类型与客户端行为。测试覆盖账号登记、所有权隔离、逐设备共享与撤销、地址更新、凭据轮换和结果收存。物理设备的媒体和输入验收在 Handy Desk 完成。[Handy Desk 测试指南](https://github.com/isarmg/handy-desk/blob/main/docs/testing/readiness.md)
+修改账号 API 时，同时核对独立服务端和 Handy Desk 内嵌服务端。服务端测试覆盖登录、管理员权限、用户创建与删除、会话撤销和重启持久化。旧设备协议源和旧数据库格式仍保留，供维护既有版本与数据。直连、媒体及输入在 Handy Desk 中验证。[Handy Desk 测试指南](https://github.com/isarmg/handy-desk/blob/main/docs/testing/lan-direct.md)
 
 修改 `schema/product.sql` 后，在本仓库生成完整 schema。
 

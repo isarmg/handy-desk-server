@@ -1,10 +1,10 @@
 # Handy Desk Server
 
-Handy Desk Server 是 [Handy Desk 原生应用](https://github.com/isarmg/handy-desk)与 One-KVM 的管理服务。用户通过网页注册远控账号，在桌面或移动应用以账号密码登录。控制端可以访问同账号的在线被控设备，设备所有者可在网页的「访问设置」按接收账号逐台共享。
+Handy Desk Server 提供用户注册、登录和管理员账号管理。网页提供普通用户账号概览和管理员用户管理。服务还接收被控端发布的 IP 或域名，并向获准的控制端提供地址和连接授权。
 
-服务运行于 Linux x86_64 GNU，入口是 `handy-desk-server --root ROOT`。ROOT 是由[安装工具](tools/installer/README.md)创建的物理绝对路径。当前账号系统使用 SQLite schema revision 6。部署该版本时准备新的安装根，设备管理协议使用 `device-management/4` 和 `/device-management/v4/`。
+服务运行于 Linux x86_64 GNU，入口是 `handy-desk-server --root ROOT`。ROOT 是由[安装工具](tools/installer/README.md)创建的物理绝对路径。账号数据使用 SQLite schema revision 6。
 
-Handy Desk 桌面应用包含控制和被控功能，Android、iOS 和 iPadOS 作为控制端。Handy Desk 桌面会话使用 Sunshine 和 Moonlight，One-KVM 提供独立的原生与浏览器连接方式。Handy Desk Server 处理身份、授权、连接地址及只读诊断。[设备协议](docs/client-management-v4.md) · [One-KVM](docs/one-kvm.md)
+被控端在自己的设置中管理共享用户。控制端取得会话授权后直连被控端，桌面画面、音频和输入由 Sunshine 与 Moonlight 在两端之间传输。[Handy Desk 客户端](https://github.com/isarmg/handy-desk)
 
 ## 构建与验证
 
@@ -21,6 +21,6 @@ cargo test --locked --workspace --all-targets -- --test-threads=2
 
 ## 本机连接
 
-开发时可使用 [HTTP 配置样例](config/config.http-test.json.example)，通过 `http://127.0.0.1:18104` 打开网页。桌面与移动应用填写同一个服务地址。管理员在独立入口登录，使用安装时创建的账号。公网部署由反向代理提供 HTTPS 和 WSS。[配置与权限](docs/configuration.md) · [运行维护](docs/operations.md)
+开发时可使用 HTTP 配置样例，通过 `http://127.0.0.1:18104` 打开网页。管理员使用安装时创建的账号从管理员入口登录。公网部署由反向代理提供 HTTPS 和 WSS。[HTTP 配置样例](config/config.http-test.json.example) · [配置与权限](docs/configuration.md) · [运行维护](docs/operations.md)
 
-[文档首页](docs/README.md) · [账号与访问授权](docs/access-control.md) · [开发与验证](docs/development.md)
+[文档首页](docs/README.md) · [账号 API](docs/access-control.md) · [开发与验证](docs/development.md)

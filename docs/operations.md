@@ -2,11 +2,9 @@
 
 获取与目标 Linux x86_64 GNU 对应的正式发行包，执行任何载荷前核对归档 SHA-256、包内 `share/package.json`、`share/package.sha256` 和完整文件清单。完整安装、只读维护与升级工具随本包交付，源码位于本仓库的 [`tools/installer`](../tools/installer/README.md)，并与产品使用同一个提交。产品字段与目录差异见[配置](configuration.md)。
 
-在新的 ROOT 部署 schema revision 6。安装工具准备服务账号、初始管理员、数据库、密钥和 systemd 配置。管理员核对配置后运行 `systemctl start handy-desk-server.service`，用 `systemctl status handy-desk-server.service` 和 `/readyz` 分别核对进程状态及业务就绪。启动后从网页注册远控账号，再在支持邮箱登录的原生应用中登记设备。[账号与设备](account-settings.md)
+首次安装时使用新的 ROOT 和 SQLite schema revision 6。安装工具准备服务账号、初始管理员、数据库、密钥和 systemd 配置。管理员核对配置后运行 `systemctl start handy-desk-server.service`，用 `systemctl status handy-desk-server.service` 和 `/readyz` 分别核对进程状态及业务就绪。启动后从网页管理用户。[账号设置](account-settings.md)
 
-改名后的服务使用新的程序、服务账号和管理协议标识，不接纳旧客户端或旧安装状态。旧安装和已经发布的归档保持不变；在新的 ROOT 配置并验证同一合同的客户端后再切换。
-
-**旧数据不会自动转换。** 旧数据库的产品标识或 schema 不符合当前契约时，运行时拒绝启动，安装/升级工具不会改写旧数据库，也不会删除、重建或重置其账号、密码或设备。不要对在用旧 ROOT 就地替换。保留旧 ROOT 及其程序和一致备份；在独立的新 ROOT 中以合规邮箱和密码初始化管理员。若需保留原账号 ID、设备与授权关系，先在离线副本上规划并审核迁移；为原账号明确分配唯一邮箱，由操作者提供合规密码（现有哈希无法判断原密码字符），验证完整迁移与回滚后再切换。没有旧用户名或旧密码格式兼容入口。
+数据契约仍为 revision 6。使用相同产品标识和数据格式的安装可以按下述升级流程保留账号及设备绑定。来自更早版本的数据库须先在离线副本上审核迁移，并验证备份与回滚。
 
 应用日志为 ROOT/logs 中的 UTC 结构化记录；启动诊断可使用 `journalctl --utc -u handy-desk-server.service`。服务账号可写实际 state/logs/run 和经声明授权的业务目录，不能修改程序、工具、校验材料和维护记录。真实权限以安装后的服务账号及最终 systemd 配置验证。
 

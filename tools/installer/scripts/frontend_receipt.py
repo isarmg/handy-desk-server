@@ -207,7 +207,7 @@ class Packages:
             raise ValueError('runtime import original license is empty')
         package={key:sbom.text(package[key]) for key in ('name','version','license')}
         self.vendors[path]={**package,'archive_files':{name:name for name in files}}
-        url='https://raw.githubusercontent.com/isarmg/handy-desk-server/'+revision+'/'+relative+'/SOURCE.json'
+        url=product_sources.source_url(product,revision,relative+'/SOURCE.json')
         self.loaded[path]={'package':package,'files':files,'kind':'product',
             'source':{'url':url,'sha256':hashlib.sha256(imported).hexdigest()},
             'import_record':{'path':relative+'/SOURCE.json','bytes':imported}}
@@ -405,6 +405,67 @@ def rendered_components(source_root,root,stage,data,recorded,target_files):
     return components,packages
 
 
+MAPLE_FONT = 'MapleMonoFull-Regular.woff2'
+MAPLE_ASSET_HASHES = {
+    MAPLE_FONT: '1255571e3ad6f2bcc1b897a52d70fdefd09ed40d3ccef4435f6d0be808919a7b',
+    'OFL.txt': 'eb2d28d2e565a0757e3d64e34ebb452e75a0cad87c0ab3faf4e08ba7596de902',
+}
+
+
+def maple_font_components(source_root, root, stage, recorded, target):
+    fonts = {name for name in recorded if Path(name).suffix.lower() in sbom.FONT_SUFFIXES}
+    if not fonts:
+        if (root / 'public/fonts' / MAPLE_FONT).exists():
+            raise ValueError('embedded Web omits the reviewed Maple Regular asset')
+        return []
+    if fonts != {f'fonts/{MAPLE_FONT}'}:
+        raise ValueError('embedded Web contains a font outside the reviewed Maple Regular asset')
+
+    product, revision = product_sources.identity(source_root)
+    directory = (root / 'public/fonts').relative_to(product).as_posix()
+    inputs = []
+
+    def read_source(name):
+        path = f'{directory}/{name}'
+        contents = product_sources.committed_file(product, revision, path)
+        checksum = hashlib.sha256(contents).hexdigest()
+        if recorded.get(f'fonts/{name}') != checksum or MAPLE_ASSET_HASHES.get(name, checksum) != checksum:
+            raise ValueError('embedded Maple input differs from the reviewed font source')
+        inputs.append({'path': path, 'sha256': checksum})
+        return contents, checksum
+
+    provenance_raw, provenance_hash = read_source('provenance.json')
+    provenance = json.loads(provenance_raw, object_pairs_hook=unique_fields)
+    if not isinstance(provenance, dict) or provenance.get('assets') != MAPLE_ASSET_HASHES:
+        raise ValueError('embedded Maple provenance does not identify the reviewed font and license')
+    version = sbom.text(provenance.get('source_version'), 128)
+    read_source(MAPLE_FONT)
+    license_bytes, license_hash = read_source('OFL.txt')
+    license_path = 'share/licenses/frontend/maple-font/OFL.txt'
+    retain(stage, license_path, license_bytes)
+    retain(stage, 'share/build-inputs/frontend/font-provenance.json', provenance_raw)
+    return [{
+        'ref': 'urn:maple-font:regular:' + provenance_hash,
+        'type': 'data',
+        'name': 'Maple Mono Regular',
+        'version': version,
+        'source': {
+            'url': product_sources.source_url(product, revision, f'{directory}/provenance.json'),
+            'sha256': provenance_hash,
+        },
+        'licenses': [
+            {'name': 'SIL Open Font License 1.1', 'path': license_path, 'sha256': license_hash},
+        ],
+        'delivery': 'embedded',
+        'files': [target],
+        'dependencies': [],
+        'embedding': {
+            'kind': 'compiled-resource', 'input_root': 'build',
+            'source_files': inputs, 'target_files': [target],
+        },
+    }]
+
+
 def generate(source_root,stage,metadata,binary):
     source_root=Path(source_root).resolve(strict=True);stage=Path(stage).resolve(strict=True)
     specification=sbom.load(source_root/'xcss-web-build.json')
@@ -426,11 +487,12 @@ def generate(source_root,stage,metadata,binary):
     compiled_files=output_inventory(compiled['files'],compiled=True)
     if recorded!=compiled_files or any('size' in item and item['size']!=(distribution/item['path']).stat().st_size for item in compiled['files']):
         raise ValueError('rendered Web output is not present in the actual compiled Server')
-    if any(name.lower().endswith(('.wasm','.wasm.gz')) or Path(name).suffix.lower() in sbom.FONT_SUFFIXES
-           for name in recorded):
+    if any(name.lower().endswith(('.wasm','.wasm.gz')) for name in recorded):
         raise ValueError('embedded Web contains assets outside the npm runtime receipt')
     target={'path':sbom.relative(binary),'sha256':sbom.digest(stage/binary),'archive_entry':None}
+    fonts = maple_font_components(source_root, root, stage, recorded, target)
     components,_=rendered_components(source_root,root,stage,data,recorded,lambda names:[target])
+    components.extend(fonts)
     external=stage/'share/external-components.json';receipt=sbom.load(external)
     receipt['components'].extend(components)
     external.write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n');external.chmod(0o644)
