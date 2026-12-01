@@ -43,7 +43,8 @@ async function accountScenario(page, url) {
   const anotherAccount = { username: 'dana@example.test', token: 'd'.repeat(64) };
   let anotherGrant = false;
   let devicesUnavailable = true, grantsUnavailable = true;
-  let grantWrite;
+  let grantWrite, deviceRead;
+  let deviceList = [host, secondHost, controller];
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -62,8 +63,11 @@ async function accountScenario(page, url) {
     assert.ok(session);
     assert.equal(request.headers().authorization, `Bearer ${session.token}`);
     assert.equal(request.headers()['x-csrf-token'], undefined);
-    if (path.endsWith('/devices')) return route.fulfill(devicesUnavailable ? jsonError(503, 'unavailable')
-      : { json: [host, secondHost, controller].map(device => ({ ...device, account_managed: true })) });
+    if (path.endsWith('/devices')) {
+      await deviceRead;
+      return route.fulfill(devicesUnavailable ? jsonError(503, 'unavailable')
+        : { json: deviceList.map(device => ({ ...device, account_managed: true })) });
+    }
     if (path.endsWith('/grants')) return route.fulfill(grantsUnavailable ? jsonError(503, 'unavailable') : {
       json: anotherGrant ? [...grants, { username: 'carol@example.test', device_ids: [secondHost.id] }] : grants,
     });
@@ -104,12 +108,59 @@ async function accountScenario(page, url) {
   await register.click();
   await expect(page.getByRole('status', { name: '' })).toContainText('账号已创建');
   assert.equal(registrationCount, 1);
-  await form.getByLabel('密码').fill('Testing-only-password!');
-  await form.getByRole('button', { name: '账号登录' }).click();
-  await expect(page.getByRole('alert')).toBeVisible();
-  await expect(page.getByText('正在读取设备…')).toHaveCount(0);
-  devicesUnavailable = false;
-  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  const status = page.getByRole('status');
+  const refresh = page.getByRole('button', { name: '刷新', exact: true });
+  const empty = '在客户端登录此账号后，设备将显示在这里。';
+  let releaseDeviceRead, liveRegion;
+  const pauseDevices = () => new Promise(resolve => { releaseDeviceRead = resolve; });
+  deviceRead = pauseDevices();
+  try {
+    await password.fill('Testing-only-password!');
+    await password.press('Enter');
+    await expect(status).toHaveText('正在读取设备…');
+    liveRegion = await status.elementHandle();
+    releaseDeviceRead();
+    await expect(page.getByRole('alert')).toBeVisible();
+    await expect(page.getByText('正在读取设备…')).toHaveCount(0);
+    await page.getByRole('button', { name: '我的设备', exact: true }).focus();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: '访问设置', exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(refresh).toBeFocused();
+    const previousDevices = deviceList;
+    deviceList = [];
+    devicesUnavailable = false;
+    deviceRead = pauseDevices();
+    await page.keyboard.press('Enter');
+    await expect(status).toHaveText('正在读取设备…');
+    releaseDeviceRead();
+    await expect(page.getByText(empty)).toBeVisible();
+    await expect(status).toHaveText(empty);
+    await expect(status).toHaveAttribute('aria-atomic', 'true');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    assert.equal(await status.evaluate((node, previous) => node === previous, liveRegion), true);
+    const mutations = await status.evaluateHandle(node => {
+      let count = 0;
+      const observer = new MutationObserver(records => { count += records.length; });
+      observer.observe(node, { childList: true, characterData: true, subtree: true });
+      return { observer, count: () => count };
+    });
+    try {
+      const poll = await page.waitForResponse('**/api/v1/account/devices', { timeout: 9000 });
+      assert.equal((await poll.json()).length, 0);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await mutations.evaluate(state => state.count()), 0);
+      await expect(refresh).toBeFocused();
+    } finally {
+      await mutations.evaluate(state => state.observer.disconnect());
+      await mutations.dispose();
+    }
+    deviceList = previousDevices;
+  } finally {
+    releaseDeviceRead();
+    await liveRegion?.dispose();
+  }
+  await refresh.click();
   await expect(page.getByRole('table', { name: '我的设备' })).toContainText('192.168.1.10:21118');
   await expect(page.getByRole('table', { name: '我的设备' })).toContainText('office.example:21118');
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);

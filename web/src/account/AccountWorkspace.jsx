@@ -7,7 +7,6 @@ import { Failure } from '../components/Failure.jsx';
 import SharingEditor from './SharingEditor.jsx';
 
 function Devices({ devices }) {
-  if (!devices.length) return <p className="muted">在客户端登录此账号后，设备将显示在这里。</p>;
   return <div className="table-scroll"><table aria-label="我的设备">
     <thead><tr><th>设备</th><th>角色</th><th>状态</th><th>连接地址</th><th>最近连接</th></tr></thead>
     <tbody>{devices.map(device => <tr key={device.id}>
@@ -31,8 +30,14 @@ export default function AccountWorkspace({ session, onExpired }) {
       <button type="button" onClick={() => setRevision(value => value + 1)}>刷新</button>
     </div>
     <Failure error={error} />
-    {data === null ? loading && <p role="status" className="muted">正在读取设备…</p> : <>
-      {page === 'devices' && <section className="card"><Devices devices={data} /></section>}
+    <div className="device-list-status" role="status" aria-atomic="true">
+      {data === null && loading && <p className="muted">正在读取设备…</p>}
+      {page === 'devices' && data?.length === 0 && <section className="card">
+        <p className="muted">在客户端登录此账号后，设备将显示在这里。</p>
+      </section>}
+    </div>
+    {data !== null && <>
+      {page === 'devices' && data.length > 0 && <section className="card"><Devices devices={data} /></section>}
       <Activity mode={page === 'sharing' ? 'visible' : 'hidden'}>
         <SharingEditor session={session} devices={data} onExpired={onExpired} refresh={revision} />
       </Activity>
