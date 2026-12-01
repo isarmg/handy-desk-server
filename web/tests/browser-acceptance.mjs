@@ -328,14 +328,31 @@ async function adminScenario(page, url) {
   await expect(page.getByRole('button', { name: '显示实例密码' })).toHaveCount(0);
   await page.getByRole('link', { name: '实例', exact: true }).click();
   await expect(page.getByRole('link', { name: renamedAccountHost })).toBeVisible();
-  await page.getByRole('link', { name: host.name }).click();
   const taskPanel = page.getByRole('region', { name: '诊断任务与结果' });
+  const taskPath = /\/host\/tasks\?recent=50$/;
+  let finishTaskRead;
+  const stalledRead = new Promise(resolve => { finishTaskRead = resolve; });
+  await page.route(taskPath, async route => {
+    await stalledRead;
+    await route.fulfill({ json: [] });
+  }, { times: 1 });
+  try {
+    const started = page.waitForRequest(taskPath);
+    await page.getByRole('link', { name: host.name }).click();
+    const oldTaskRead = await started;
+    await expect(taskPanel.getByText('正在读取任务…')).toBeVisible();
+    const aborted = page.waitForEvent('requestfailed', { predicate: request => request === oldTaskRead, timeout: 5000 });
+    await page.getByRole('button', { name: '刷新', exact: true }).click();
+    await aborted;
+  } finally {
+    finishTaskRead();
+  }
   await expect(taskPanel.getByRole('alert')).toBeVisible();
   await expect(taskPanel.getByText('正在读取任务…')).toHaveCount(0);
   tasksUnavailable = false;
-  await page.getByRole('link', { name: '返回实例列表' }).click();
-  await page.getByRole('link', { name: host.name }).click();
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(taskPanel.getByText('暂无诊断任务。')).toBeVisible();
+  await expect(taskPanel.getByRole('alert')).toHaveCount(0);
   const peer = page.getByRole('checkbox', { name: controller.name });
   const saveAccess = page.getByRole('button', { name: '保存控制权限' });
   await peer.check();

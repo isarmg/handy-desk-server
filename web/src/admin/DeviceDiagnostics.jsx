@@ -10,9 +10,9 @@ const operationLabels = {
   unknown: '等待核对', dead_letter: '需要处理', resolved: '已核对',
 };
 
-export default function DeviceDiagnostics({ device, path, session, onExpired }) {
+export default function DeviceDiagnostics({ device, path, session, onExpired, refreshRevision }) {
   const [revision, setRevision] = useState(0);
-  const data = useResource(`${path}/tasks?recent=50`, session, isOperations, revision, onExpired, 5000);
+  const data = useResource(`${path}/tasks?recent=50`, session, isOperations, revision + refreshRevision, onExpired, 5000);
   const { run, busy, error } = useAction(onExpired);
   const pendingKey = useRef(null);
   const supported = device.role === 'controlled' && device.client_online && device.registered && !device.revoked

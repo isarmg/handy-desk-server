@@ -154,7 +154,8 @@ export default function AdminWorkspace({ session, onExpired }) {
       {location.page === 'instances' && creating && <CreateDevice session={session} onExpired={onExpired}
         onCancel={() => setCreating(false)} onCreated={created} />}
       {detailsPage && selected ?
-        <DeviceDetails key={selected.id} device={selected} devices={data} session={session} onExpired={onExpired} refresh={refresh} /> :
+        <DeviceDetails key={selected.id} device={selected} devices={data} session={session}
+          onExpired={onExpired} refresh={refresh} refreshRevision={revision} /> :
         !detailsPage && data !== null ? <DeviceTable devices={data} session={session} onExpired={onExpired} onRemoved={removed} /> :
         loading ? <p className="muted" role="status">正在读取实例…</p> :
         !error && data !== null && <p className="muted" role="status">实例不存在。</p>}

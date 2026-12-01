@@ -41,7 +41,7 @@ function BasicInfo({ device, path, session, onExpired, refresh }) {
   </section>;
 }
 
-export default function DeviceDetails({ device, devices, session, onExpired, refresh }) {
+export default function DeviceDetails({ device, devices, session, onExpired, refresh, refreshRevision }) {
   const path = `${ADMIN_DEVICES}/${encodeURIComponent(device.id)}`;
   const common = { device, path, session, onExpired };
   return <div className="stack">
@@ -51,6 +51,6 @@ export default function DeviceDetails({ device, devices, session, onExpired, ref
       <Enrollment {...common} refresh={refresh} />
     </div>
     {device.account_managed === false && <AccessEditor {...common} devices={devices} />}
-    <DeviceDiagnostics {...common} />
+    <DeviceDiagnostics {...common} refreshRevision={refreshRevision} />
   </div>;
 }
