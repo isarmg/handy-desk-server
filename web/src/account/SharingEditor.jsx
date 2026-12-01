@@ -54,7 +54,7 @@ export default function SharingEditor({ session, devices, onExpired, refresh }) 
     </form>
     {notice && <p role="status" className="notice">{notice}</p>}
     <h3>已授权的账号</h3>
-    {grants.data === null ? <p role="status" className="muted">正在读取授权…</p> : !grants.data.length ? <p className="muted">暂无授权。</p> :
+    {grants.data === null ? grants.loading && <p role="status" className="muted">正在读取授权…</p> : !grants.data.length ? <p className="muted">暂无授权。</p> :
       <ul className="grant-list">{grants.data.map(grant => <li key={grant.username}>
         <span><strong>{grant.username}</strong><small>{grant.device_ids.map(id => hostNames.get(id) || id).join('、')}</small></span>
         <button type="button" disabled={editingBlocked} aria-label={`编辑 ${grant.username} 的授权`} onClick={() => {

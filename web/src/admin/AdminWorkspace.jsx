@@ -86,8 +86,10 @@ function AdminAccount({ session, onExpired }) {
   const [name, setName] = useState(session.username);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmation, setConfirmation] = useState('');
   const { run, busy, error } = useAction(onExpired);
-  const valid = isUsername(name) && isPassword(currentPassword) && (!newPassword || isPassword(newPassword));
+  const valid = isUsername(name) && isPassword(currentPassword)
+    && (!newPassword || (isPassword(newPassword) && confirmation === newPassword));
   return <section className="card stack" aria-labelledby="account-settings">
     <h2 id="account-settings">修改管理员账号</h2>
     <Failure error={error} />
@@ -106,6 +108,8 @@ function AdminAccount({ session, onExpired }) {
       <label>管理员邮箱<input autoComplete="username" autoCapitalize="none" inputMode="email" required maxLength={65} disabled={busy} value={name} onChange={event => setName(event.target.value)} /></label>
       <label>当前密码<input type="password" autoComplete="current-password" required maxLength={1025} disabled={busy} value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} /></label>
       <label>新密码（可选）<input type="password" autoComplete="new-password" maxLength={1025} disabled={busy} value={newPassword} onChange={event => setNewPassword(event.target.value)} /></label>
+      {newPassword && <label>确认新密码<input type="password" autoComplete="new-password" required maxLength={1025} disabled={busy} value={confirmation} onChange={event => setConfirmation(event.target.value)} /></label>}
+      {newPassword && confirmation && confirmation !== newPassword && <small>两次输入的新密码不一致。</small>}
       <div><button className="primary" disabled={busy || !valid}>保存账号设置</button></div>
     </form>
   </section>;

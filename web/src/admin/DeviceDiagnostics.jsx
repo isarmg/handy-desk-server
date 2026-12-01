@@ -28,7 +28,7 @@ export default function DeviceDiagnostics({ device, path, session, onExpired }) 
       })}>读取主机诊断</button></div>
     <Failure error={error || data.error} />
     {!supported && <p className="muted">被控端完成接入并上线后，可以读取主机诊断。</p>}
-    {data.data === null ? <p className="muted" role="status">正在读取任务…</p> : !data.data.length ? <p className="muted">暂无诊断任务。</p> :
+    {data.data === null ? data.loading && <p className="muted" role="status">正在读取任务…</p> : !data.data.length ? <p className="muted">暂无诊断任务。</p> :
       <div className="table-scroll"><table aria-label="最近 50 条任务记录">
         <thead><tr><th>时间</th><th>操作</th><th>状态</th><th>结果</th></tr></thead>
         <tbody>{data.data.map(operation => {

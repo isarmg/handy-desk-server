@@ -49,4 +49,4 @@ host 是规范 IPv4、无方括号的规范 IPv6，或小写 ASCII DNS 名（国
 
 ## 平台与角色
 
-控制端支持 Linux amd64、macOS 26 Apple Silicon、Windows 11 amd64、iOS 26/iPadOS 26 arm64 和 Android arm64（API 29 起）。被控功能支持前三个桌面平台。移动端以控制角色登记，管理 Hello 校验实际平台和角色。
+控制端支持 Linux amd64、macOS 26 Apple Silicon、Windows 11 amd64、iOS 26/iPadOS 26 arm64 和 Android arm64（Android 15 / API 35 起）。被控功能支持前三个桌面平台。移动端以控制角色登记，管理 Hello 校验实际平台和角色。

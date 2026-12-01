@@ -41,6 +41,7 @@ async function checkCredentialBoundary(page, input, submit, field, limit, suffix
 async function accountScenario(page, url) {
   let grants = [], session = false, registrationCount = 0;
   let anotherGrant = false;
+  let devicesUnavailable = true, grantsUnavailable = true;
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -58,8 +59,9 @@ async function accountScenario(page, url) {
     assert.ok(session);
     assert.equal(request.headers().authorization, `Bearer ${account.token}`);
     assert.equal(request.headers()['x-csrf-token'], undefined);
-    if (path.endsWith('/devices')) return route.fulfill({ json: [host, secondHost, controller].map(device => ({ ...device, account_managed: true })) });
-    if (path.endsWith('/grants')) return route.fulfill({
+    if (path.endsWith('/devices')) return route.fulfill(devicesUnavailable ? jsonError(503, 'unavailable')
+      : { json: [host, secondHost, controller].map(device => ({ ...device, account_managed: true })) });
+    if (path.endsWith('/grants')) return route.fulfill(grantsUnavailable ? jsonError(503, 'unavailable') : {
       json: anotherGrant ? [...grants, { username: 'carol@example.test', device_ids: [secondHost.id] }] : grants,
     });
     if (path.endsWith('/grants/bob%40example.test')) {
@@ -99,10 +101,19 @@ async function accountScenario(page, url) {
   assert.equal(registrationCount, 1);
   await form.getByLabel('密码').fill('Testing-only-password!');
   await form.getByRole('button', { name: '账号登录' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByText('正在读取设备…')).toHaveCount(0);
+  devicesUnavailable = false;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.getByRole('table', { name: '我的设备' })).toContainText('192.168.1.10:21118');
   await expect(page.getByRole('table', { name: '我的设备' })).toContainText('office.example:21118');
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
   await page.getByRole('button', { name: '访问设置' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByText('正在读取授权…')).toHaveCount(0);
+  grantsUnavailable = false;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByText('暂无授权。')).toBeVisible();
   const recipient = page.getByLabel('对方账号邮箱');
   const saveShare = page.getByRole('button', { name: '保存授权' });
   await recipient.fill('Bob@example.test');
@@ -134,6 +145,7 @@ async function accountScenario(page, url) {
 async function adminScenario(page, url) {
   let devices = [host, controller, accountHost], operations = [], accessRevision = 0, allowed = [], diagnosisKey;
   let omitOwnership = true, inventoryUnavailable = false;
+  let tasksUnavailable = true;
   let accessReload;
   const created = { ...host, id: 'new-host', name: '新电脑', diagnostics: null, capabilities: null, registered: false, pairing_pending: true, client_online: false, addresses: [], addresses_at_micros: null };
   const access = () => ({ peer_ids: allowed, revision: accessRevision.toString(16).padStart(64, '0') });
@@ -178,7 +190,8 @@ async function adminScenario(page, url) {
       return route.fulfill({ json: access() });
     }
     if (path.endsWith('/tasks')) {
-      if (request.method() === 'GET') return route.fulfill({ json: operations });
+      if (request.method() === 'GET') return route.fulfill(tasksUnavailable && path.endsWith('/host/tasks')
+        ? jsonError(503, 'unavailable') : { json: operations });
       const key = request.headers()['idempotency-key'];
       assert.ok(key);
       assert.deepEqual(request.postDataJSON(), { kind: 'read_diagnostics' });
@@ -270,6 +283,13 @@ async function adminScenario(page, url) {
   await expect(page.getByRole('button', { name: '显示实例密码' })).toHaveCount(0);
   await page.getByRole('link', { name: '实例', exact: true }).click();
   await page.getByRole('link', { name: host.name }).click();
+  const taskPanel = page.getByRole('region', { name: '诊断任务与结果' });
+  await expect(taskPanel.getByRole('alert')).toBeVisible();
+  await expect(taskPanel.getByText('正在读取任务…')).toHaveCount(0);
+  tasksUnavailable = false;
+  await page.getByRole('link', { name: '返回实例列表' }).click();
+  await page.getByRole('link', { name: host.name }).click();
+  await expect(taskPanel.getByText('暂无诊断任务。')).toBeVisible();
   const peer = page.getByRole('checkbox', { name: controller.name });
   const saveAccess = page.getByRole('button', { name: '保存控制权限' });
   await peer.check();
@@ -301,22 +321,29 @@ async function adminScenario(page, url) {
   await page.getByRole('link', { name: '账号设置' }).click();
   const email = page.getByLabel('管理员邮箱');
   const newPassword = page.getByLabel('新密码（可选）');
+  const confirmPassword = page.getByLabel('确认新密码');
   const saveAccount = page.getByRole('button', { name: '保存账号设置' });
   await email.fill('Renamed@example.test');
   await page.getByLabel('当前密码').fill('Current-admin-password!');
-  await newPassword.fill('Changed-admin-password!');
   await expect(saveAccount).toBeDisabled();
   await email.fill('renamed@example.test');
+  await expect(saveAccount).toBeEnabled();
   await newPassword.fill('Changed admin password!');
   await expect(saveAccount).toBeDisabled();
   await newPassword.fill('Changed-admin-password!');
+  await expect(saveAccount).toBeDisabled();
+  await confirmPassword.fill('Changed-admin-passw0rd!');
+  await expect(saveAccount).toBeDisabled();
+  await confirmPassword.fill('Changed-admin-password!');
   const currentPassword = page.getByLabel('当前密码');
   await checkCredentialBoundary(page, email, saveAccount, 'administrator email', maxEmail, 'd');
   await email.fill('renamed@example.test');
   await checkCredentialBoundary(page, currentPassword, saveAccount, 'administrator current password', maxPassword, 'Z');
   await currentPassword.fill('Current-admin-password!');
-  await checkCredentialBoundary(page, newPassword, saveAccount, 'administrator new password', maxPassword, 'Z');
+  await checkCredentialBoundary(page, newPassword, saveAccount, 'administrator new password', maxPassword, 'Z',
+    () => confirmPassword.fill(maxPassword));
   await newPassword.fill('Changed-admin-password!');
+  await confirmPassword.fill('Changed-admin-password!');
   await saveAccount.click();
 
   await page.getByRole('button', { name: '管理员登录', exact: true }).click();

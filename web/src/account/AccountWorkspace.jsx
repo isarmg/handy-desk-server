@@ -21,7 +21,7 @@ function Devices({ devices }) {
 export default function AccountWorkspace({ session, onExpired }) {
   const [page, setPage] = useState('devices');
   const [revision, setRevision] = useState(0);
-  const { data, error } = useResource(`${ACCOUNT}/devices`, session, isDeviceList, revision, onExpired, 5000);
+  const { data, error, loading } = useResource(`${ACCOUNT}/devices`, session, isDeviceList, revision, onExpired, 5000);
   return <>
     <nav className="tabs workspace-nav" aria-label="账号管理">
       <button type="button" className="tab" aria-pressed={page === 'devices'} onClick={() => setPage('devices')}>我的设备</button>
@@ -31,7 +31,7 @@ export default function AccountWorkspace({ session, onExpired }) {
       <button type="button" onClick={() => setRevision(value => value + 1)}>刷新</button>
     </div>
     <Failure error={error} />
-    {data === null ? <p role="status" className="muted">正在读取设备…</p> :
+    {data === null ? loading && <p role="status" className="muted">正在读取设备…</p> :
       page === 'devices' ? <section className="card"><Devices devices={data} /></section> :
         <SharingEditor session={session} devices={data} onExpired={onExpired} refresh={revision} />}
   </>;
