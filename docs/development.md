@@ -1,6 +1,6 @@
 # 开发与验证
 
-在独立 Handy Desk Server 仓库根目录使用 Rust 1.99.0 和 `.node-version` 指定的 Node.js。
+在独立 Handy Desk Server 仓库根目录使用 Rust 1.100.0 和 `.node-version` 指定的 Node.js。
 
 ```sh
 npm --prefix web ci

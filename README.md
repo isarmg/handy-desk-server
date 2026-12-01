@@ -8,7 +8,7 @@ Handy Desk 桌面应用包含控制和被控功能，Android、iOS 和 iPadOS �
 
 ## 构建与验证
 
-在本仓库根目录使用 Rust 1.99.0 和 `.node-version` 指定的 Node.js。
+在本仓库根目录使用 Rust 1.100.0 和 `.node-version` 指定的 Node.js。
 
 ```sh
 npm --prefix web ci

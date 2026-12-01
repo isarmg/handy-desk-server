@@ -22,6 +22,8 @@ class CandidateWorkflow(unittest.TestCase):
     def test_added_lane_is_parallel_and_preserves_existing_checks(self):
         self.assertIn('    needs: scope\n', INSTALLED)
         self.assertNotIn('needs: source', INSTALLED)
+        self.assertLess(SOURCE.index('rustup toolchain install 1.100.0'),
+                        SOURCE.index('cargo test --locked --manifest-path tools/installer/Cargo.toml'))
         for command in ('cargo fmt --all -- --check',
                         'cargo check --locked --target x86_64-unknown-linux-gnu --workspace --all-targets',
                         'cargo clippy --locked --target x86_64-unknown-linux-gnu --workspace --all-targets -- -D warnings',
@@ -51,7 +53,7 @@ class CandidateWorkflow(unittest.TestCase):
 
     def test_precise_branch_scoped_caches_do_not_replace_real_builds_or_audits(self):
         for lane, cache in ((SOURCE, 'source_cache'), (INSTALLED, 'release_cache')):
-            self.assertIn('rust-1.99.0', lane)
+            self.assertIn('rust-1.100.0', lane)
             self.assertIn("'Cargo.lock'", lane)
             self.assertIn("'tools/web-build/Cargo.lock'", lane)
             self.assertIn("'web/vite.config.js'", lane)
