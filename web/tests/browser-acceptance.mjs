@@ -645,6 +645,7 @@ async function longListScrollScenario(page, url) {
   }));
   let inventory = [...hosts, ...controllers];
   await page.route('**/api/v1/**', async route => {
+    assert.equal(route.request().method(), 'GET');
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/v1/auth/session') return route.fulfill({ json: admin });
     if (path === '/api/v1/rustdesk/devices') return route.fulfill({ json: inventory });
@@ -661,7 +662,7 @@ async function longListScrollScenario(page, url) {
   await detailLink.scrollIntoViewIfNeeded();
   const before = await page.evaluate(() => window.scrollY);
   assert.ok(before > 1000, 'fixture needs a long list');
-  await detailLink.click();
+  await detailLink.press('Enter');
   const detailsHeading = page.getByRole('heading', { name: '实例详情' });
   const name = page.getByLabel('实例名称');
   await expect(name).toHaveValue(device.name);
@@ -676,10 +677,19 @@ async function longListScrollScenario(page, url) {
   const renamedLink = list.getByRole('link', { name: movedName, exact: true });
   await page.goBack();
   await expect(renamedLink).toBeInViewport();
+  await expect(renamedLink).toBeFocused();
+  await page.keyboard.press('Tab');
+  const row = list.getByRole('row', { name: new RegExp(movedName) });
+  await expect(row.getByRole('button', { name: '删除', exact: true })).toBeFocused();
   await page.goForward();
   await expect(name).toHaveValue(movedName);
-  await page.getByRole('link', { name: '返回实例列表' }).click();
+  await page.getByRole('link', { name: '返回实例列表' }).press('Enter');
   await expect(renamedLink).toBeInViewport();
+  await expect(renamedLink).toBeFocused();
+  await renamedLink.click();
+  await expect(name).toHaveValue(movedName);
+  await page.getByRole('link', { name: '返回实例列表' }).click();
+  await expect(renamedLink).not.toBeFocused();
   await renamedLink.click();
   await page.getByRole('button', { name: '新建实例', exact: true }).click();
   await expect(page.getByRole('heading', { name: '新建实例', exact: true })).toBeInViewport();

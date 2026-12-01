@@ -48,6 +48,8 @@ const integrationLabels = {
   awaiting_integration: '等待引擎接入', ready: '已接入', unavailable: '不可用',
 };
 
+const deviceLinkId = id => `inventory-device-${id}`;
+
 function DeviceTable({ devices, session, onExpired, onRemoved, filters, setFilters, onOpen }) {
   const { search, role } = filters;
   const [candidate, setCandidate] = useState(null);
@@ -68,7 +70,7 @@ function DeviceTable({ devices, session, onExpired, onRemoved, filters, setFilte
     {matches.length ? <div className="table-scroll"><table aria-label="远程控制实例">
       <thead><tr><th>名称</th><th>角色</th><th>类型</th><th>管理连接</th><th>引擎状态</th><th>平台</th><th>最近连接</th><th>操作</th></tr></thead>
       <tbody>{matches.map(device => <tr key={device.id}>
-        <th scope="row"><a href={`#details/${device.id}`} onClick={onOpen}>{device.name}</a></th><td>{deviceRole(device)}</td>
+        <th scope="row"><a id={deviceLinkId(device.id)} href={`#details/${device.id}`} onClick={onOpen}>{device.name}</a></th><td>{deviceRole(device)}</td>
         <td>{deviceBackend(device)}</td><td><DeviceStatus device={device} /></td>
         <td>{integrationLabels[device.diagnostics?.integration_state] || '—'}</td>
         <td>{device.capabilities?.os || '—'}</td><td>{dateFromMicros(device.last_seen_at_micros)}</td>
@@ -126,12 +128,17 @@ export default function AdminWorkspace({ session, onExpired }) {
   const { data, error, loading, updateAndReload } = useResource(ADMIN_DEVICES, session, isDeviceList, revision, onExpired, 5000);
   const detailsPage = location.page === 'details';
   const selected = detailsPage ? data?.find(device => device.id === location.id) : undefined;
-  const navigation = useRef({ page: location.page, listY: 0, openingDetail: false });
+  const navigation = useRef({ page: location.page, listY: 0, openingDetail: false, focusId: null });
 
   useLayoutEffect(() => {
     const scroll = navigation.current;
-    if (location.page === 'details' && scroll.openingDetail) window.scrollTo(0, 0);
-    else if (location.page === 'instances' && scroll.page === 'details') window.scrollTo(0, scroll.listY);
+    if (location.page === 'details') {
+      if (scroll.openingDetail) window.scrollTo(0, 0);
+      if (scroll.focusId !== deviceLinkId(location.id)) scroll.focusId = null;
+    } else if (location.page === 'instances' && scroll.page === 'details') {
+      window.scrollTo(0, scroll.listY);
+      if (scroll.focusId) document.getElementById(scroll.focusId)?.focus({ preventScroll: true });
+    }
     scroll.page = location.page;
     scroll.openingDetail = false;
   }, [location.page, location.id]);
@@ -147,13 +154,17 @@ export default function AdminWorkspace({ session, onExpired }) {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     navigation.current.listY = window.scrollY;
     navigation.current.openingDetail = true;
+    const keyboard = event.nativeEvent.pointerType === '' || event.detail === 0;
+    navigation.current.focusId = keyboard ? event.currentTarget.id : null;
   }
   function changeFilters(next) {
     navigation.current.listY = 0;
+    navigation.current.focusId = null;
     setFilters(next);
   }
   function openCreate() {
     navigation.current.listY = 0;
+    navigation.current.focusId = null;
     setCreating(true);
     window.location.hash = 'instances';
   }
