@@ -202,10 +202,16 @@ async function adminScenario(page, url) {
       if (request.method() === 'POST') {
         assert.deepEqual(request.postDataJSON(), { name: created.name, role: 'controlled', backend: 'rustdesk' });
         devices = [...devices, created];
+        inventoryUnavailable = true;
         return route.fulfill({ status: 201, json: { device: created, manager_id: 'manager', token: 'b'.repeat(36) } });
       }
       if (inventoryUnavailable) return route.fulfill(jsonError(503, 'unavailable'));
       return route.fulfill({ json: omitOwnership ? [{ ...host, account_managed: undefined }] : devices });
+    }
+    if (path === `/api/v1/rustdesk/devices/${created.id}` && request.method() === 'DELETE') {
+      assert.ok(devices.some(device => device.id === created.id));
+      devices = devices.filter(device => device.id !== created.id);
+      return route.fulfill({ status: 204 });
     }
     if (path.endsWith('/authorization')) return route.fulfill({ json: { manager_id: 'manager', device_id: created.id, authorization_code: 'b'.repeat(36) } });
     if (path.endsWith('/access')) {
@@ -268,21 +274,14 @@ async function adminScenario(page, url) {
   await expect(createPanel).toHaveCount(0);
   await createTrigger.click();
   await page.getByLabel('实例名称').fill(created.name);
-  const confirmedCreation = page.waitForResponse(async response =>
-    new URL(response.url()).pathname === '/api/v1/rustdesk/devices'
-    && response.request().method() === 'GET'
-    && (await response.json()).some(device => device.id === created.id));
   await page.getByRole('button', { name: '创建实例并生成密码' }).click();
-  await confirmedCreation;
   await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('操作失败，请检查服务器连接后重试');
+  await expect(page.getByLabel('实例名称')).toHaveValue(created.name);
   await page.getByRole('button', { name: '显示实例密码' }).click();
   await expect(page.getByText('b'.repeat(36))).toBeVisible();
   await page.getByRole('button', { name: '隐藏实例密码' }).click();
   await expect(page.getByText('b'.repeat(36))).toHaveCount(0);
-  inventoryUnavailable = true;
-  await page.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('操作失败，请检查服务器连接后重试');
-  await expect(page.getByRole('button', { name: '显示实例密码' })).toBeVisible();
   await page.getByRole('link', { name: '实例', exact: true }).click();
   await expect(page.getByRole('link', { name: created.name })).toBeVisible();
   const inventory = page.getByRole('region', { name: '实例列表' });
@@ -309,13 +308,26 @@ async function adminScenario(page, url) {
   await expect(page.getByRole('heading', { name: '实例详情' })).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('操作失败，请检查服务器连接后重试');
   await expect(page.getByText('实例不存在。', { exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: '实例', exact: true }).click();
+  const newRow = inventory.getByRole('row', { name: new RegExp(created.name) });
+  await newRow.getByRole('button', { name: '删除', exact: true }).click();
+  const failedReload = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/v1/rustdesk/devices'
+    && response.request().method() === 'GET' && response.status() === 503);
+  await newRow.getByRole('button', { name: '确认删除' }).click();
+  await failedReload;
+  await expect(newRow).toHaveCount(0);
+  await expect(names).toHaveText(allNames.slice(0, 3));
   await page.goto(new URL('#details/' + created.id, url).href);
   inventoryUnavailable = false;
-  devices = devices.filter(device => device.id !== created.id);
+  const renamedAccountHost = '账号设备当前名称';
+  devices = devices.map(device => device.id === accountHost.id ? { ...device, name: renamedAccountHost } : device);
   await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByText('实例不存在。')).toBeVisible();
   await expect(page.getByRole('button', { name: '显示实例密码' })).toHaveCount(0);
   await page.getByRole('link', { name: '实例', exact: true }).click();
+  await expect(page.getByRole('link', { name: renamedAccountHost })).toBeVisible();
   await page.getByRole('link', { name: host.name }).click();
   const taskPanel = page.getByRole('region', { name: '诊断任务与结果' });
   await expect(taskPanel.getByRole('alert')).toBeVisible();

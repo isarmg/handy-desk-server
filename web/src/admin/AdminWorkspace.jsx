@@ -119,7 +119,7 @@ export default function AdminWorkspace({ session, onExpired }) {
   const [location, setLocation] = useState(route);
   const [creating, setCreating] = useState(false);
   const [revision, setRevision] = useState(0);
-  const { data, error, loading } = useResource(ADMIN_DEVICES, session, isDeviceList, revision, onExpired, 5000);
+  const { data, error, loading, updateAndReload } = useResource(ADMIN_DEVICES, session, isDeviceList, revision, onExpired, 5000);
   const detailsPage = location.page === 'details';
   const selected = detailsPage ? data?.find(device => device.id === location.id) : undefined;
 
@@ -130,6 +130,14 @@ export default function AdminWorkspace({ session, onExpired }) {
   }, []);
 
   function refresh() { setRevision(value => value + 1); }
+  function created({ device }) {
+    updateAndReload(current => current?.some(item => item.id === device.id) ? current : [...(current ?? []), device]);
+    setCreating(false);
+    window.location.hash = `details/${device.id}`;
+  }
+  function removed(id) {
+    updateAndReload(current => current.filter(device => device.id !== id));
+  }
 
   return <>
     <nav className="tabs workspace-nav" aria-label="管理员导航">
@@ -143,11 +151,11 @@ export default function AdminWorkspace({ session, onExpired }) {
           <button type="button" className="primary" onClick={() => { setCreating(true); window.location.hash = 'instances'; }}>新建实例</button></div>
       </div>
       <Failure error={error} />
-      {location.page === 'instances' && creating && <CreateDevice session={session} onExpired={onExpired} onCancel={() => setCreating(false)}
-        onCreated={value => { setCreating(false); window.location.hash = `details/${value.device.id}`; refresh(); }} />}
+      {location.page === 'instances' && creating && <CreateDevice session={session} onExpired={onExpired}
+        onCancel={() => setCreating(false)} onCreated={created} />}
       {detailsPage && selected ?
         <DeviceDetails key={selected.id} device={selected} devices={data} session={session} onExpired={onExpired} refresh={refresh} /> :
-        !detailsPage && data !== null ? <DeviceTable devices={data} session={session} onExpired={onExpired} onRemoved={refresh} /> :
+        !detailsPage && data !== null ? <DeviceTable devices={data} session={session} onExpired={onExpired} onRemoved={removed} /> :
         loading ? <p className="muted" role="status">正在读取实例…</p> :
         !error && data !== null && <p className="muted" role="status">实例不存在。</p>}
     </>}
