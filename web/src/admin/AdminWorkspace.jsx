@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isDeviceList, isEnrollment, isPassword, isUsername } from '../api/contracts.js';
 import { useAction, useResource } from '../api/hooks.js';
 import { ADMIN_DEVICES, request } from '../api/request.js';
@@ -48,7 +48,7 @@ const integrationLabels = {
   awaiting_integration: '等待引擎接入', ready: '已接入', unavailable: '不可用',
 };
 
-function DeviceTable({ devices, session, onExpired, onRemoved, filters, setFilters }) {
+function DeviceTable({ devices, session, onExpired, onRemoved, filters, setFilters, onOpen }) {
   const { search, role } = filters;
   const [candidate, setCandidate] = useState(null);
   const { run, busy, error } = useAction(onExpired);
@@ -68,7 +68,7 @@ function DeviceTable({ devices, session, onExpired, onRemoved, filters, setFilte
     {matches.length ? <div className="table-scroll"><table aria-label="远程控制实例">
       <thead><tr><th>名称</th><th>角色</th><th>类型</th><th>管理连接</th><th>引擎状态</th><th>平台</th><th>最近连接</th><th>操作</th></tr></thead>
       <tbody>{matches.map(device => <tr key={device.id}>
-        <th scope="row"><a href={`#details/${device.id}`}>{device.name}</a></th><td>{deviceRole(device)}</td>
+        <th scope="row"><a href={`#details/${device.id}`} onClick={onOpen}>{device.name}</a></th><td>{deviceRole(device)}</td>
         <td>{deviceBackend(device)}</td><td><DeviceStatus device={device} /></td>
         <td>{integrationLabels[device.diagnostics?.integration_state] || '—'}</td>
         <td>{device.capabilities?.os || '—'}</td><td>{dateFromMicros(device.last_seen_at_micros)}</td>
@@ -126,6 +126,15 @@ export default function AdminWorkspace({ session, onExpired }) {
   const { data, error, loading, updateAndReload } = useResource(ADMIN_DEVICES, session, isDeviceList, revision, onExpired, 5000);
   const detailsPage = location.page === 'details';
   const selected = detailsPage ? data?.find(device => device.id === location.id) : undefined;
+  const navigation = useRef({ page: location.page, listY: 0, openingDetail: false });
+
+  useLayoutEffect(() => {
+    const scroll = navigation.current;
+    if (location.page === 'details' && scroll.openingDetail) window.scrollTo(0, 0);
+    else if (location.page === 'instances' && scroll.page === 'details') window.scrollTo(0, scroll.listY);
+    scroll.page = location.page;
+    scroll.openingDetail = false;
+  }, [location.page, location.id]);
 
   useEffect(() => {
     const onChange = () => setLocation(route());
@@ -134,6 +143,20 @@ export default function AdminWorkspace({ session, onExpired }) {
   }, []);
 
   function refresh() { setRevision(value => value + 1); }
+  function rememberListPosition(event) {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    navigation.current.listY = window.scrollY;
+    navigation.current.openingDetail = true;
+  }
+  function changeFilters(next) {
+    navigation.current.listY = 0;
+    setFilters(next);
+  }
+  function openCreate() {
+    navigation.current.listY = 0;
+    setCreating(true);
+    window.location.hash = 'instances';
+  }
   function created(device, openDetails) {
     updateAndReload(current => current?.some(item => item.id === device.id) ? current : [...(current ?? []), device]);
     if (!openDetails || route().page !== 'instances') return;
@@ -162,7 +185,7 @@ export default function AdminWorkspace({ session, onExpired }) {
     {location.page === 'account' ? <><h1>账号设置</h1><AdminAccount session={session} onExpired={onExpired} /></> : <>
       <div className="page-heading"><h1>{detailsPage ? '实例详情' : '实例管理'}</h1>
         <div className="actions"><button type="button" onClick={refresh}>刷新</button>
-          <button type="button" className="primary" onClick={() => { setCreating(true); window.location.hash = 'instances'; }}>新建实例</button></div>
+          <button type="button" className="primary" onClick={openCreate}>新建实例</button></div>
       </div>
       <Failure error={error} />
       {location.page === 'instances' && creating && <CreateDevice session={session} onExpired={onExpired}
@@ -172,7 +195,7 @@ export default function AdminWorkspace({ session, onExpired }) {
           onExpired={onExpired} refresh={refresh} refreshRevision={revision} onRenamed={renamed}
           onEnrollmentReset={enrollmentReset} /> :
         !detailsPage && data !== null ? <DeviceTable devices={data} session={session} onExpired={onExpired}
-          onRemoved={removed} filters={filters} setFilters={setFilters} /> :
+          onRemoved={removed} filters={filters} setFilters={changeFilters} onOpen={rememberListPosition} /> :
         loading ? <p className="muted" role="status">正在读取实例…</p> :
         !error && data !== null && <p className="muted" role="status">实例不存在。</p>}
     </>}

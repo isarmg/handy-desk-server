@@ -635,6 +635,56 @@ async function adminScenario(page, url) {
   await expect(search).toHaveValue('');
 }
 
+async function longListScrollScenario(page, url) {
+  await page.setViewportSize({ width: 1000, height: 640 });
+  const hosts = Array.from({ length: 60 }, (_, index) => ({
+    ...host, id: `fixture-host-${index + 1}`, name: `机房主机 ${String(index + 1).padStart(2, '0')}`,
+  }));
+  const controllers = Array.from({ length: 12 }, (_, index) => ({
+    ...controller, id: `fixture-controller-${index + 1}`, name: `控制端 ${index + 1}`,
+  }));
+  let inventory = [...hosts, ...controllers];
+  await page.route('**/api/v1/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/v1/auth/session') return route.fulfill({ json: admin });
+    if (path === '/api/v1/rustdesk/devices') return route.fulfill({ json: inventory });
+    if (path.endsWith('/access')) return route.fulfill({ json: { peer_ids: [], revision: '0'.repeat(64) } });
+    if (path.endsWith('/tasks')) return route.fulfill({ json: [] });
+    throw new Error(`Unexpected long-list read ${path}`);
+  });
+  await page.goto(new URL('#instances', url).href);
+  const list = page.getByRole('region', { name: '实例列表' });
+  await list.getByRole('searchbox', { name: '搜索实例' }).fill('机房主机');
+  await list.getByLabel('筛选角色').selectOption('controlled');
+  const device = hosts[42];
+  const detailLink = list.getByRole('link', { name: device.name, exact: true });
+  await detailLink.scrollIntoViewIfNeeded();
+  const before = await page.evaluate(() => window.scrollY);
+  assert.ok(before > 1000, 'fixture needs a long list');
+  await detailLink.click();
+  const detailsHeading = page.getByRole('heading', { name: '实例详情' });
+  const name = page.getByLabel('实例名称');
+  await expect(name).toHaveValue(device.name);
+  await expect(detailsHeading).toBeInViewport();
+  await page.evaluate(() => window.scrollTo(0, 300));
+  const detailScroll = await page.evaluate(() => window.scrollY);
+  assert.ok(detailScroll > 0, 'fixture needs scrollable details');
+  const movedName = `${device.name} 已更新`;
+  inventory = inventory.map(item => item.id === device.id ? { ...item, name: movedName } : item);
+  await expect(name).toHaveValue(movedName, { timeout: 9000 });
+  assert.equal(await page.evaluate(() => window.scrollY), detailScroll);
+  const renamedLink = list.getByRole('link', { name: movedName, exact: true });
+  await page.goBack();
+  await expect(renamedLink).toBeInViewport();
+  await page.goForward();
+  await expect(name).toHaveValue(movedName);
+  await page.getByRole('link', { name: '返回实例列表' }).click();
+  await expect(renamedLink).toBeInViewport();
+  await renamedLink.click();
+  await page.getByRole('button', { name: '新建实例', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '新建实例', exact: true })).toBeInViewport();
+}
+
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
 try {
   const url = server.resolvedUrls.local[0];
@@ -642,7 +692,7 @@ try {
   for (const engine of externalBrowser ? [chromium] : [chromium, firefox]) {
     const browser = await engine.launch(externalBrowser ? { executablePath: externalBrowser } : {});
     try {
-      for (const scenario of [accountScenario, adminScenario]) {
+      for (const scenario of [accountScenario, adminScenario, longListScrollScenario]) {
         const page = await browser.newPage({ locale: 'zh-CN' });
         const pageErrors = [];
         page.on('pageerror', error => pageErrors.push(error.message));
