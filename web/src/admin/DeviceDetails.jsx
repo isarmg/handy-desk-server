@@ -41,14 +41,14 @@ function BasicInfo({ device, path, session, onExpired, onRenamed }) {
   </section>;
 }
 
-export default function DeviceDetails({ device, devices, session, onExpired, refresh, refreshRevision, onRenamed }) {
+export default function DeviceDetails({ device, devices, session, onExpired, refresh, refreshRevision, onRenamed, onEnrollmentReset }) {
   const path = `${ADMIN_DEVICES}/${encodeURIComponent(device.id)}`;
   const common = { device, path, session, onExpired };
   return <div className="stack">
     <a href="#instances">返回实例列表</a>
     <div className="details-grid">
       <BasicInfo {...common} onRenamed={onRenamed} />
-      <Enrollment {...common} refresh={refresh} />
+      <Enrollment {...common} refresh={refresh} onReset={onEnrollmentReset} />
     </div>
     {device.account_managed === false && <AccessEditor {...common} devices={devices} />}
     <DeviceDiagnostics {...common} refreshRevision={refreshRevision} />

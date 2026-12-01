@@ -146,6 +146,12 @@ export default function AdminWorkspace({ session, onExpired }) {
   function renamed({ id, name }) {
     updateAndReload(current => current.map(device => device.id === id ? { ...device, name } : device));
   }
+  function enrollmentReset(id) {
+    updateAndReload(current => current.map(device => device.id === id && !device.revoked ? {
+      ...device, registered: false, pairing_pending: true, client_online: false,
+      addresses: [], addresses_at_micros: null, last_seen_at_micros: null, diagnostics: null, capabilities: null,
+    } : device));
+  }
 
   return <>
     <nav className="tabs workspace-nav" aria-label="管理员导航">
@@ -163,7 +169,8 @@ export default function AdminWorkspace({ session, onExpired }) {
         onCancel={() => setCreating(false)} onCreated={created} />}
       {detailsPage && selected ?
         <DeviceDetails key={selected.id} device={selected} devices={data} session={session}
-          onExpired={onExpired} refresh={refresh} refreshRevision={revision} onRenamed={renamed} /> :
+          onExpired={onExpired} refresh={refresh} refreshRevision={revision} onRenamed={renamed}
+          onEnrollmentReset={enrollmentReset} /> :
         !detailsPage && data !== null ? <DeviceTable devices={data} session={session} onExpired={onExpired} onRemoved={removed} /> :
         loading ? <p className="muted" role="status">正在读取实例…</p> :
         !error && data !== null && <p className="muted" role="status">实例不存在。</p>}

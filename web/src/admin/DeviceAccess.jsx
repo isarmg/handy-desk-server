@@ -22,7 +22,7 @@ const confirmationLabels = {
   cancel: ['取消绑定码会使当前绑定码失效。', '确认取消绑定码'],
 };
 
-export function Enrollment({ device, path, session, onExpired, refresh }) {
+export function Enrollment({ device, path, session, onExpired, refresh, onReset }) {
   const [authorization, setAuthorization] = useState('');
   const [confirmation, setConfirmation] = useState(null);
   const [notice, setNotice] = useState('');
@@ -56,6 +56,7 @@ export function Enrollment({ device, path, session, onExpired, refresh }) {
         });
         setAuthorization(value.authorization_code);
         setNotice('新实例密码已生成。请在客户端解除原绑定后重新绑定。');
+        onReset(device.id);
       } else {
         if (confirmation === 'revoke') await request(`${path}/revoke`, { session, method: 'POST' });
         else await request(`${path}/pairing`, { session, method: 'DELETE' });

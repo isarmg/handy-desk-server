@@ -180,7 +180,7 @@ async function adminScenario(page, url) {
   let devices = [host, controller, accountHost], operations = [], accessRevision = 0, allowed = [], diagnosisKey;
   let omitOwnership = true, inventoryUnavailable = false;
   let tasksUnavailable = true;
-  let accessReload, lateCreation;
+  let accessReload, lateCreation, rotationReload;
   const created = { ...host, id: 'new-host', name: '新电脑', diagnostics: null, capabilities: null, registered: false, pairing_pending: true, client_online: false, addresses: [], addresses_at_micros: null };
   const lateDevice = { ...created, id: 'late-host', name: '备用工作站' };
   const renamedHost = '办公室工作站';
@@ -209,7 +209,10 @@ async function adminScenario(page, url) {
         inventoryUnavailable = device === created;
         return route.fulfill({ status: 201, json: { device, manager_id: 'manager', token: 'b'.repeat(36) } });
       }
-      if (inventoryUnavailable) return route.fulfill(jsonError(503, 'unavailable'));
+      if (inventoryUnavailable) {
+        await rotationReload;
+        return route.fulfill(jsonError(503, 'unavailable'));
+      }
       return route.fulfill({ json: omitOwnership ? [{ ...host, account_managed: undefined }] : devices });
     }
     if (path === `/api/v1/rustdesk/devices/${created.id}` && request.method() === 'DELETE') {
@@ -223,6 +226,16 @@ async function adminScenario(page, url) {
       devices = devices.map(current => current.id === device.id ? device : current);
       inventoryUnavailable = true;
       return route.fulfill({ json: device });
+    }
+    if (path === `/api/v1/rustdesk/devices/${host.id}/authorization` && request.method() === 'PUT') {
+      const { authorization_code } = request.postDataJSON();
+      assert.ok(/^[a-z0-9]{36}$/.test(authorization_code), 'rotation sends a valid code');
+      devices = devices.map(device => device.id === host.id ? {
+        ...device, registered: false, pairing_pending: true, client_online: false,
+        addresses: [], addresses_at_micros: null, diagnostics: null, capabilities: null, last_seen_at_micros: null,
+      } : device);
+      inventoryUnavailable = true;
+      return route.fulfill({ json: { manager_id: 'manager', device_id: host.id, authorization_code } });
     }
     if (path.endsWith('/authorization')) return route.fulfill({ json: { manager_id: 'manager', device_id: created.id, authorization_code: 'b'.repeat(36) } });
     if (path.endsWith('/access')) {
@@ -408,6 +421,37 @@ async function adminScenario(page, url) {
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(inventory.getByRole('link', { name: latestHostName })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
+
+  await inventory.getByRole('link', { name: latestHostName }).click();
+  const binding = page.getByRole('region', { name: '客户端绑定' });
+  const showPassword = binding.getByRole('button', { name: '显示实例密码' });
+  const hidePassword = binding.getByRole('button', { name: '隐藏实例密码' });
+  await expect(binding.getByText('已绑定', { exact: true })).toBeVisible();
+  await expect(showPassword).toBeDisabled();
+  let finishRotationReload;
+  rotationReload = new Promise(resolve => { finishRotationReload = resolve; });
+  try {
+    await binding.getByRole('button', { name: '重置实例密码', exact: true }).click();
+    await binding.getByRole('button', { name: '确认重置实例密码', exact: true }).click();
+    await expect(binding.getByRole('status').filter({ hasText: '新实例密码已生成。' })).toBeVisible();
+    await expect(binding.getByText('等待绑定', { exact: true })).toBeVisible();
+    await expect(hidePassword).toBeEnabled();
+    await expect(basicInfo.getByText('待绑定', { exact: true })).toBeVisible();
+    await expect(basicInfo.getByText('192.168.1.10:21118')).toHaveCount(0);
+  } finally {
+    finishRotationReload();
+  }
+  await expect(page.getByRole('alert')).toContainText('操作失败，请检查服务器连接后重试');
+  await expect(binding.getByText('等待绑定', { exact: true })).toBeVisible();
+  await expect(hidePassword).toBeEnabled();
+  devices = devices.map(device => device.id === host.id ? { ...host, name: latestHostName } : device);
+  inventoryUnavailable = false;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(binding.getByText('已绑定', { exact: true })).toBeVisible();
+  await expect(showPassword).toBeDisabled();
+  await expect(binding.getByText('实例密码', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.getByRole('link', { name: '返回实例列表' }).click();
 
   let finishLateCreation;
   lateCreation = new Promise(resolve => { finishLateCreation = resolve; });
