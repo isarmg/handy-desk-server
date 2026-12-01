@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Activity, useState } from 'react';
 import { isDeviceList } from '../api/contracts.js';
 import { useResource } from '../api/hooks.js';
 import { ACCOUNT } from '../api/request.js';
@@ -31,8 +31,11 @@ export default function AccountWorkspace({ session, onExpired }) {
       <button type="button" onClick={() => setRevision(value => value + 1)}>刷新</button>
     </div>
     <Failure error={error} />
-    {data === null ? loading && <p role="status" className="muted">正在读取设备…</p> :
-      page === 'devices' ? <section className="card"><Devices devices={data} /></section> :
-        <SharingEditor session={session} devices={data} onExpired={onExpired} refresh={revision} />}
+    {data === null ? loading && <p role="status" className="muted">正在读取设备…</p> : <>
+      {page === 'devices' && <section className="card"><Devices devices={data} /></section>}
+      <Activity mode={page === 'sharing' ? 'visible' : 'hidden'}>
+        <SharingEditor session={session} devices={data} onExpired={onExpired} refresh={revision} />
+      </Activity>
+    </>}
   </>;
 }

@@ -40,6 +40,7 @@ async function checkCredentialBoundary(page, input, submit, field, limit, suffix
 
 async function accountScenario(page, url) {
   let grants = [], session = false, registrationCount = 0;
+  const anotherAccount = { username: 'dana@example.test', token: 'd'.repeat(64) };
   let anotherGrant = false;
   let devicesUnavailable = true, grantsUnavailable = true;
   let grantWrite;
@@ -53,12 +54,13 @@ async function accountScenario(page, url) {
       return route.fulfill({ status: 201, json: { username: 'alice@example.test' } });
     }
     if (path === '/api/v1/account/login') {
-      assert.deepEqual(request.postDataJSON(), { username: 'alice@example.test', password: 'Testing-only-password!' });
-      session = true;
-      return route.fulfill({ json: account });
+      const login = request.postDataJSON();
+      session = login.username === anotherAccount.username ? anotherAccount : account;
+      assert.deepEqual(login, { username: session.username, password: 'Testing-only-password!' });
+      return route.fulfill({ json: session });
     }
     assert.ok(session);
-    assert.equal(request.headers().authorization, `Bearer ${account.token}`);
+    assert.equal(request.headers().authorization, `Bearer ${session.token}`);
     assert.equal(request.headers()['x-csrf-token'], undefined);
     if (path.endsWith('/devices')) return route.fulfill(devicesUnavailable ? jsonError(503, 'unavailable')
       : { json: [host, secondHost, controller].map(device => ({ ...device, account_managed: true })) });
@@ -111,7 +113,9 @@ async function accountScenario(page, url) {
   await expect(page.getByRole('table', { name: '我的设备' })).toContainText('192.168.1.10:21118');
   await expect(page.getByRole('table', { name: '我的设备' })).toContainText('office.example:21118');
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
-  await page.getByRole('button', { name: '访问设置' }).click();
+  const devicesTab = page.getByRole('button', { name: '我的设备', exact: true });
+  const sharingTab = page.getByRole('button', { name: '访问设置', exact: true });
+  await sharingTab.click();
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(page.getByText('正在读取授权…')).toHaveCount(0);
   grantsUnavailable = false;
@@ -151,6 +155,13 @@ async function accountScenario(page, url) {
   await expect(page.getByRole('alert')).toBeVisible();
   await expect(grant).toBeVisible();
   await expect(office).toBeChecked();
+  await devicesTab.click();
+  await expect(page.getByRole('table', { name: '我的设备' })).toBeVisible();
+  await expect(grant).toBeHidden();
+  await sharingTab.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(grant).toBeVisible();
+  await expect(page.getByText('访问授权已保存。')).toBeVisible();
   grantsUnavailable = false;
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await grant.click();
@@ -158,7 +169,8 @@ async function accountScenario(page, url) {
   const hostAccess = page.getByRole('checkbox', { name: /办公室电脑/ });
   await hostAccess.uncheck();
   anotherGrant = true;
-  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await devicesTab.click();
+  await sharingTab.click();
   await expect(page.getByRole('button', { name: '编辑 carol@example.test 的授权' })).toBeVisible();
   await expect(hostAccess).not.toBeChecked();
   await page.getByRole('button', { name: '保存授权' }).click();
@@ -171,9 +183,21 @@ async function accountScenario(page, url) {
   await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByText('暂无授权。')).toBeVisible();
+  await office.check();
+  await expect(saveShare).toBeEnabled();
+  await devicesTab.click();
   await page.getByRole('button', { name: '退出登录' }).click();
   await expect(form.getByRole('button', { name: '账号登录' })).toBeVisible();
   assert.equal(session, false);
+  await email.fill(anotherAccount.username);
+  await password.fill('Testing-only-password!');
+  await form.getByRole('button', { name: '账号登录' }).click();
+  grantsUnavailable = true;
+  await sharingTab.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(recipient).toHaveValue('');
+  await expect(office).not.toBeChecked();
+  await expect(page.getByText('访问授权已移除。')).toHaveCount(0);
 }
 
 async function adminScenario(page, url) {
