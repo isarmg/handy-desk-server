@@ -25,10 +25,13 @@ export function useAction(onExpired) {
 
 export function useResource(path, session, valid, revision, onExpired, interval = 0) {
   const [resource, setResource] = useState({ data: null, error: null, loading: true });
+  const [reload, setReload] = useState(0);
+  const activeRead = useRef(null);
   useEffect(() => {
     if (!path) return;
     setResource(previous => ({ ...previous, loading: true }));
     const controller = new AbortController();
+    activeRead.current = controller;
     let timer;
     async function load() {
       try {
@@ -48,6 +51,11 @@ export function useResource(path, session, valid, revision, onExpired, interval 
       controller.abort();
       clearTimeout(timer);
     };
-  }, [path, session, valid, revision, onExpired, interval]);
-  return resource;
+  }, [path, session, valid, revision, onExpired, interval, reload]);
+  function updateAndReload(update) {
+    activeRead.current?.abort();
+    setResource(previous => ({ ...previous, data: update(previous.data), loading: true }));
+    setReload(value => value + 1);
+  }
+  return { ...resource, updateAndReload };
 }

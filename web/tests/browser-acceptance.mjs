@@ -42,6 +42,7 @@ async function accountScenario(page, url) {
   let grants = [], session = false, registrationCount = 0;
   let anotherGrant = false;
   let devicesUnavailable = true, grantsUnavailable = true;
+  let grantWrite;
   await page.route('**/api/v1/**', async route => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -68,7 +69,9 @@ async function accountScenario(page, url) {
       assert.equal(request.method(), 'PUT');
       const { device_ids } = request.postDataJSON();
       assert.deepEqual(device_ids, grants.length ? [] : [host.id]);
+      await grantWrite;
       grants = device_ids.length ? [{ username: 'bob@example.test', device_ids }] : [];
+      grantsUnavailable = true;
       return route.fulfill({ status: 204 });
     }
     if (path.endsWith('/logout')) {
@@ -124,9 +127,32 @@ async function accountScenario(page, url) {
   await checkCredentialBoundary(page, recipient, saveShare, 'sharing recipient', maxEmail, 'd', () => office.check());
   await recipient.fill('bob@example.test');
   await office.check();
-  await saveShare.click();
+  let finishWrite, finishRead;
+  grantWrite = new Promise(resolve => { finishWrite = resolve; });
+  const pausedRead = new Promise(resolve => { finishRead = resolve; });
+  await page.route('**/api/v1/account/grants', async route => {
+    await pausedRead;
+    await route.fulfill({ json: [] });
+  }, { times: 1 });
+  try {
+    await saveShare.click();
+    const refreshing = page.waitForRequest('**/api/v1/account/grants');
+    await page.getByRole('button', { name: '刷新', exact: true }).click();
+    const staleRead = await refreshing;
+    const aborted = page.waitForEvent('requestfailed', request => request === staleRead);
+    finishWrite();
+    await aborted;
+  } finally {
+    finishWrite();
+    finishRead();
+  }
   const grant = page.getByRole('button', { name: '编辑 bob@example.test 的授权' });
+  await expect(page.getByText('访问授权已保存。')).toBeVisible();
+  await expect(page.getByRole('alert')).toBeVisible();
   await expect(grant).toBeVisible();
+  await expect(office).toBeChecked();
+  grantsUnavailable = false;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
   await grant.click();
   await expect(page.getByRole('checkbox', { name: /备用电脑/ })).not.toBeChecked();
   const hostAccess = page.getByRole('checkbox', { name: /办公室电脑/ });
@@ -136,7 +162,15 @@ async function accountScenario(page, url) {
   await expect(page.getByRole('button', { name: '编辑 carol@example.test 的授权' })).toBeVisible();
   await expect(hostAccess).not.toBeChecked();
   await page.getByRole('button', { name: '保存授权' }).click();
+  await expect(page.getByText('访问授权已移除。')).toBeVisible();
+  await expect(page.getByRole('alert')).toBeVisible();
   await expect(grant).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '编辑 carol@example.test 的授权' })).toBeVisible();
+  anotherGrant = false;
+  grantsUnavailable = false;
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByText('暂无授权。')).toBeVisible();
   await page.getByRole('button', { name: '退出登录' }).click();
   await expect(form.getByRole('button', { name: '账号登录' })).toBeVisible();
   assert.equal(session, false);

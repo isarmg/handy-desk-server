@@ -5,8 +5,7 @@ import { ACCOUNT, request } from '../api/request.js';
 import { Failure } from '../components/Failure.jsx';
 
 export default function SharingEditor({ session, devices, onExpired, refresh }) {
-  const [revision, setRevision] = useState(0);
-  const grants = useResource(`${ACCOUNT}/grants`, session, isGrants, revision + refresh, onExpired);
+  const grants = useResource(`${ACCOUNT}/grants`, session, isGrants, refresh, onExpired);
   const [recipient, setRecipient] = useState('');
   const [draft, setDraft] = useState(null);
   const [notice, setNotice] = useState('');
@@ -16,17 +15,24 @@ export default function SharingEditor({ session, devices, onExpired, refresh }) 
   const hosts = devices.filter(device => device.role === 'controlled' && !device.revoked);
   const hostNames = new Map(hosts.map(host => [host.id, host.name]));
   const checkedHosts = (draft ?? existing?.device_ids ?? []).filter(id => hostNames.has(id));
+  const canSave = !editingBlocked && isUsername(recipient) && recipient !== session.username
+    && (!!existing || checkedHosts.length > 0);
 
   function save(event) {
     event.preventDefault();
+    if (!canSave) return;
     void run(async () => {
       setNotice('');
       await request(`${ACCOUNT}/grants/${encodeURIComponent(recipient)}`, {
         method: 'PUT', session, body: { device_ids: checkedHosts },
       });
+      grants.updateAndReload(current => {
+        const next = current.filter(grant => grant.username !== recipient);
+        if (checkedHosts.length) next.push({ username: recipient, device_ids: checkedHosts });
+        return next;
+      });
       setDraft(null);
       setNotice(checkedHosts.length ? '访问授权已保存。' : '访问授权已移除。');
-      setRevision(value => value + 1);
     });
   }
 
@@ -49,8 +55,7 @@ export default function SharingEditor({ session, devices, onExpired, refresh }) 
           <span>{host.name} <small className="mono">{host.id}</small></span>
         </label>)}
       </fieldset> : <p className="muted">此账号下暂无可授权的被控设备。</p>}
-      <div className="actions"><button className="primary" type="submit"
-        disabled={editingBlocked || !isUsername(recipient) || recipient === session.username || (!existing && !checkedHosts.length)}>保存授权</button></div>
+      <div className="actions"><button className="primary" type="submit" disabled={!canSave}>保存授权</button></div>
     </form>
     {notice && <p role="status" className="notice">{notice}</p>}
     <h3>已授权的账号</h3>
