@@ -48,9 +48,8 @@ const integrationLabels = {
   awaiting_integration: '等待引擎接入', ready: '已接入', unavailable: '不可用',
 };
 
-function DeviceTable({ devices, session, onExpired, onRemoved }) {
-  const [search, setSearch] = useState('');
-  const [role, setRole] = useState('all');
+function DeviceTable({ devices, session, onExpired, onRemoved, filters, setFilters }) {
+  const { search, role } = filters;
   const [candidate, setCandidate] = useState(null);
   const { run, busy, error } = useAction(onExpired);
   const query = search.trim().toLowerCase();
@@ -59,8 +58,8 @@ function DeviceTable({ devices, session, onExpired, onRemoved }) {
       && (!query || [device.name, device.id, device.capabilities?.os].some(text => text?.toLowerCase().includes(query))));
   return <section className="card stack" aria-label="实例列表">
     <div className="fields table-filters">
-      <label>搜索实例<input type="search" placeholder="名称、实例 ID 或平台" value={search} onChange={event => setSearch(event.target.value)} /></label>
-      <label>筛选角色<select value={role} onChange={event => setRole(event.target.value)}>
+      <label>搜索实例<input type="search" placeholder="名称、实例 ID 或平台" value={search} onChange={event => setFilters({ ...filters, search: event.target.value })} /></label>
+      <label>筛选角色<select value={role} onChange={event => setFilters({ ...filters, role: event.target.value })}>
         <option value="all">全部角色</option><option value="controller">控制端</option><option value="controlled">被控端</option>
       </select></label>
       <p className="muted result-count" role="status">{matches.length} / {devices.length}</p>
@@ -122,6 +121,7 @@ function AdminAccount({ session, onExpired }) {
 export default function AdminWorkspace({ session, onExpired }) {
   const [location, setLocation] = useState(route);
   const [creating, setCreating] = useState(false);
+  const [filters, setFilters] = useState({ search: '', role: 'all' });
   const [revision, setRevision] = useState(0);
   const { data, error, loading, updateAndReload } = useResource(ADMIN_DEVICES, session, isDeviceList, revision, onExpired, 5000);
   const detailsPage = location.page === 'details';
@@ -171,7 +171,8 @@ export default function AdminWorkspace({ session, onExpired }) {
         <DeviceDetails key={selected.id} device={selected} devices={data} session={session}
           onExpired={onExpired} refresh={refresh} refreshRevision={revision} onRenamed={renamed}
           onEnrollmentReset={enrollmentReset} /> :
-        !detailsPage && data !== null ? <DeviceTable devices={data} session={session} onExpired={onExpired} onRemoved={removed} /> :
+        !detailsPage && data !== null ? <DeviceTable devices={data} session={session} onExpired={onExpired}
+          onRemoved={removed} filters={filters} setFilters={setFilters} /> :
         loading ? <p className="muted" role="status">正在读取实例…</p> :
         !error && data !== null && <p className="muted" role="status">实例不存在。</p>}
     </>}

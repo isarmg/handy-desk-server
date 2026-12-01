@@ -269,6 +269,7 @@ async function adminScenario(page, url) {
       return route.fulfill({ json: { ...admin, username: 'renamed@example.test' } });
     }
     if (request.method() !== 'GET') assert.equal(request.headers()['x-csrf-token'], admin.csrf_token);
+    if (path === '/api/v1/auth/logout') return route.fulfill({ status: 204 });
     if (path === '/api/v1/platform/administrators/self') {
       assert.deepEqual(request.postDataJSON(), {
         username: 'renamed@example.test', current_password: 'Current-admin-password!', new_password: 'Changed-admin-password!',
@@ -497,7 +498,20 @@ async function adminScenario(page, url) {
   await expect(inventory.getByRole('link', { name: latestHostName })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
 
+  const priorQuery = '  办公室主机  ';
+  await role.selectOption('controlled');
+  await search.fill(priorQuery);
+  await expect(names).toHaveText([latestHostName]);
   await inventory.getByRole('link', { name: latestHostName }).click();
+  await expect(instanceName).toHaveValue(latestHostName);
+  await page.goBack();
+  await expect(page).toHaveURL(/#instances$/);
+  await expect(role).toHaveValue('controlled');
+  await expect(search).toHaveValue(priorQuery);
+  await expect(names).toHaveText([latestHostName]);
+  await page.goForward();
+  await expect(page).toHaveURL(new URL(`#details/${host.id}`, url).href);
+  await expect(instanceName).toHaveValue(latestHostName);
   const binding = page.getByRole('region', { name: '客户端绑定' });
   const showPassword = binding.getByRole('button', { name: '显示实例密码' });
   const hidePassword = binding.getByRole('button', { name: '隐藏实例密码' });
@@ -527,6 +541,8 @@ async function adminScenario(page, url) {
   await expect(binding.getByText('实例密码', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.getByRole('link', { name: '返回实例列表' }).click();
+  await role.selectOption('all');
+  await search.fill('');
 
   let finishLateCreation;
   lateCreation = new Promise(resolve => { finishLateCreation = resolve; });
@@ -589,6 +605,16 @@ async function adminScenario(page, url) {
   await form.getByLabel('账号邮箱').fill('renamed@example.test');
   await login.click();
   await expect(page.getByText('renamed@example.test', { exact: true })).toBeVisible();
+  await role.selectOption('controlled');
+  await search.fill(lateDevice.name);
+  await expect(names).toHaveText([lateDevice.name]);
+  await page.getByRole('button', { name: '退出登录' }).click();
+  await page.getByRole('button', { name: '管理员登录', exact: true }).click();
+  await form.getByLabel('账号邮箱').fill('renamed@example.test');
+  await form.getByLabel('密码').fill('Changed-admin-password!');
+  await login.click();
+  await expect(role).toHaveValue('all');
+  await expect(search).toHaveValue('');
 }
 
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 } });
