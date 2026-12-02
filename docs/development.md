@@ -21,3 +21,5 @@ python3 crates/foundation/tools/schema_compose.py --profile server-control-plane
 ```
 
 同步核对 `sqlite_schema` 指纹、schema revision、`release.json` 和安装测试材料。正式打包要求干净源码和指向对应提交的 annotated tag。[安装工具](../tools/installer/README.md) · [服务端开发规则](defensive-programming.md)
+
+`crates/state-contracts` 提供服务进程和安装工具共用的 SQLite 指纹与密文格式。修改时同时验证运行、安装和离线恢复。
