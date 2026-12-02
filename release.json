@@ -1,7 +1,7 @@
 {
   "manifest_format": "handy-desk-server-release-v1",
   "application": "handy-desk-server",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "api_prefix": "/api/v1",
   "schema_revision": 7,
   "schema_sha256": "ec22b536fa0a18502aae8fb38ec3d7346cc65869e9f8de68fe988352f55f5ddf",
