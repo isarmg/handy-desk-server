@@ -6,4 +6,4 @@ Handy Desk 桌面、Android、iOS 和 iPadOS 应用通过账号密码在 Handy D
 
 Handy Desk 桌面被控功能使用捆绑的 Sunshine，控制端使用 Moonlight。设备管理协议仍以 `rustdesk` 标识此类原生应用。One-KVM 使用管理协议中的 `one_kvm` 身份并保留独立的原生和浏览器会话。[Handy Desk 串流架构](https://github.com/isarmg/handy-desk/blob/main/docs/architecture/streaming.md) · [One-KVM 接入](one-kvm.md)
 
-发布前在实际设备验证音视频、键鼠与触控、IP 和域名直连、地址切换、前后台切换、权限和撤权。使用 schema revision 6 的全新安装根。[Handy Desk 真机验收](https://github.com/isarmg/handy-desk/blob/main/docs/testing/readiness.md) · [Handy Desk Server 开发验证](development.md)
+发布前在实际设备验证音视频、键鼠与触控、IP 和域名直连、地址切换、前后台切换、权限和撤权。使用 schema revision 7 的全新安装根。[Handy Desk 真机验收](https://github.com/isarmg/handy-desk/blob/main/docs/testing/readiness.md) · [Handy Desk Server 开发验证](development.md)

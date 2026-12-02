@@ -2,7 +2,7 @@
 
 Handy Desk Server 提供客户端账号认证和管理员用户管理。Web 后台只接受安装时创建的唯一管理员账号。普通用户由管理员创建，通过客户端登录。服务还接收被控端发布的 IP 或域名，并向获准的控制端提供地址和连接授权。
 
-服务运行于 Linux x86_64 GNU，入口是 `handy-desk-server --root ROOT`。ROOT 是由[安装工具](tools/installer/README.md)创建的物理绝对路径。账号数据使用 SQLite schema revision 6。
+服务运行于 Linux x86_64 GNU，入口是 `handy-desk-server --root ROOT`。ROOT 是由[安装工具](tools/installer/README.md)创建的物理绝对路径。账号数据使用 SQLite schema revision 7。
 
 被控端在自己的设置中管理共享用户。控制端取得会话授权后直连被控端，桌面画面、音频和输入由 Sunshine 与 Moonlight 在两端之间传输。[Handy Desk 客户端](https://github.com/isarmg/handy-desk)
 

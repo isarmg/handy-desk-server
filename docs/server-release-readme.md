@@ -1,6 +1,6 @@
 # Handy Desk Server 发行包
 
-本包运行主体为 Linux x86_64 GNU `handy-desk-server`，包含嵌入的 React 管理网页。部署 schema revision 6 时，使用安装工具准备新的物理绝对目录 ROOT，再通过 `bin/handy-desk-server --root ROOT` 启动。
+本包运行主体为 Linux x86_64 GNU `handy-desk-server`，包含嵌入的 React 管理网页。部署 schema revision 7 时，使用安装工具准备新的物理绝对目录 ROOT，再通过 `bin/handy-desk-server --root ROOT` 启动。
 
 执行前核对外层归档 SHA-256、`share/package.json`、`share/package.sha256` 和包内文件清单。载荷含当前配置/数据材料、独立辅助程序、原始许可证、SBOM 及统一服务模板，来源由本次源码和构建记录绑定；不要求发行签名私钥或公钥。
 

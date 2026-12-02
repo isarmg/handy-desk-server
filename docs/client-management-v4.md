@@ -1,6 +1,6 @@
 # 设备管理协议 v4
 
-设备 HTTP/WSS 入口为 `/device-management/v4/account/enroll`、`/device-management/v4/pairing`、`/device-management/v4/enroll`、`/device-management/v4/identity`、`/device-management/v4/connect`、`/device-management/v4/access`、`/device-management/v4/unbind`。管理员设备 API 位于 `/api/v1/rustdesk/`，普通账号由 Web 管理员创建，客户端使用已有账号完成设备登记。[账号 API](access-control.md)
+账号登录和被控服务激活使用下述 v4 HTTP 接口。设备身份、连接、授权和解绑分别使用 `/device-management/v4/identity`、`/device-management/v4/connect`、`/device-management/v4/access` 和 `/device-management/v4/unbind`。管理员设备 API 位于 `/api/v1/rustdesk/`。 [账号 API](access-control.md)
 
 Hello 绑定 manager_id、device_id、installation_id；能力声明允许 backend=rustdesk 或 one_kvm、execution_mode=embedded；backend 和 role 均为必填字段，必须与实例创建时的固定类型和角色一致，携带客户端版本、平台与诊断能力。管理通道认证不等于 RustDesk 对等会话授权。
 
@@ -8,7 +8,11 @@ Hello 绑定 manager_id、device_id、installation_id；能力声明允许 backe
 
 WSS 消息最多 64 KiB，报告预留信封空间。Server 先保存任务再投递；嵌入库先通过宿主 Journal 保存结果再发送。ResultAccepted 校验操作指纹与报告摘要，提交后才能压缩已收存结果。日志不包含凭据。
 
-Handy Desk 登录通过 `POST /device-management/v4/account/enroll` 提交 `username`、`password`、`installation_id`、设备生成的 256-bit `credential`、`name` 和 `role`。响应绑定本次设备和安装身份。设备将安装身份及管理凭据保存在本地受保护目录，以便响应丢失后恢复登记。
+Handy Desk 通过 `POST /device-management/v4/account/enroll` 提交 `username`、`password`、`installation_id`、`credential`、`name` 和 `role: "controller"`。返回的 `Binding` 是主控和被控服务共同使用的公开身份。
+
+被控服务生成独立的安装 UUID 和凭据。主控使用自己的 Bearer 凭据调用 `POST /device-management/v4/host-activation`，提交被控服务的 `installation_id` 和 `credential_sha256`，得到 `ticket` 和 `binding`。被控服务使用 `POST /device-management/v4/host-activation/redeem` 提交 `ticket`、本地 `installation_id` 及 `credential`。凭据和票据均为 64 位小写十六进制字符串，摘要是对凭据字符串字节计算的 SHA-256。票据有效期为 120 秒，兑换重试须携带同一票据和原始参数。
+
+两个角色使用各自的 Bearer 凭据和 WebSocket，公开设备 ID 相同。仅解绑被控服务时主控继续登录，共享授权保留供重新激活。主控解绑同时失效两边的凭据。
 
 管理员创建的配对实例可使用 `/device-management/v4/pairing` 和 `/device-management/v4/enroll` 完成授权码解析与安装登记。One-KVM 使用此流程。设备安装通过各自的 Bearer 管理凭据使用 WSS 和授权接口。[Handy Desk 原生实现](https://github.com/isarmg/handy-desk/blob/main/docs/README.md)
 
