@@ -14,27 +14,34 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 CI = (ROOT / '.github/workflows/ci.yml').read_text()
+SCOPE = CI.split('\n  scope:\n', 1)[1].split('\n  source:\n', 1)[0]
 SOURCE = CI.split('\n  source:\n', 1)[1].split('\n  installed_candidate:\n', 1)[0]
 INSTALLED = CI.split('\n  installed_candidate:\n', 1)[1]
 
 
 class CandidateWorkflow(unittest.TestCase):
-    def test_added_lane_is_parallel_and_preserves_existing_checks(self):
-        self.assertIn('    needs: scope\n', INSTALLED)
-        self.assertNotIn('needs: source', INSTALLED)
+    def test_validation_lanes_use_the_approved_scope_and_keep_required_coverage(self):
+        for lane in (SOURCE, INSTALLED):
+            self.assertIn('    needs: scope\n', lane)
+            self.assertIn("if: ${{ needs.scope.outputs.run_full == 'true' }}", lane)
+        policy = 'python3 -I -B scripts/check-workflow-supply-chain.py'
+        self.assertIn(policy, SCOPE)
+        self.assertEqual(CI.count(policy), 1)
         self.assertLess(SOURCE.index('rustup toolchain install 1.100.0'),
                         SOURCE.index('cargo test --locked --manifest-path tools/installer/Cargo.toml'))
         for command in ('cargo fmt --all -- --check',
-                        'cargo check --locked --target x86_64-unknown-linux-gnu --workspace --all-targets',
                         'cargo clippy --locked --target x86_64-unknown-linux-gnu --workspace --all-targets -- -D warnings',
                         'cargo test --locked --target x86_64-unknown-linux-gnu --workspace -- --test-threads=2',
-                        'cargo test --locked -p device-management-protocol',
-                        'cargo clippy --locked -p device-management-protocol --all-targets -- -D warnings',
-                        'npx playwright install --with-deps chromium firefox', 'npm run test:browser',
-                        'python3 -I -B scripts/test-package-boundary.py',
-                        'python3 -I -B scripts/test-installed-lifecycle-adapter.py'):
+                        'npm --prefix web run build',
+                        'npx playwright install --with-deps chromium firefox', 'node tests/browser-acceptance.mjs',
+                        'python3 -I -B scripts/test-package-boundary.py'):
             with self.subTest(command=command):
                 self.assertIn(command, SOURCE)
+        for command in ('python3 -I -B scripts/test-installed-candidate-workflow.py',
+                        'python3 -I -B scripts/test-installed-lifecycle-adapter.py'):
+            with self.subTest(command=command):
+                self.assertIn(command, INSTALLED)
+                self.assertEqual(CI.count(command), 1)
 
     def test_one_real_release_build_feeds_pinned_producer_and_shared_lifecycle(self):
         self.assertEqual(INSTALLED.count('tools/web-build/Cargo.toml -- server --product-root . --config'), 1)

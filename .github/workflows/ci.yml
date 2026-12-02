@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, 'codex/client-cli-*', 'feat/management-prep']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -29,6 +29,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Enforce workflow supply-chain policy
+        run: python3 -I -B scripts/check-workflow-supply-chain.py
+      - name: Reject obsolete runtime coupling and container manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          coupling_pattern='UNION_|X-Union-|PluginManifest|ProcessContext|@unionc|unionc_'
+          coupling_matches="$(git grep -nE "$coupling_pattern" -- \
+            ':!.github/workflows/ci.yml' ':!CHANGELOG.md' || [[ $? -eq 1 ]])"
+          container_matches="$(git ls-files | awk -F/ 'NF <= 5 && tolower($NF) ~ /^(dockerfile|docker-compose.*\.ya?ml$)/')"
+          if [[ -n "$coupling_matches" || -n "$container_matches" ]]; then
+            printf '%s\n' "$coupling_matches" "$container_matches"
+            exit 1
+          fi
       - name: Select documentation or full validation
         id: changes
         shell: bash
@@ -41,10 +55,10 @@ jobs:
           base=""
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             base="$PR_BASE"
-          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" != tag ]]; then
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
             base="$PUSH_BASE"
           fi
-          # Dispatches, release tags, new branches and unavailable history stay full.
+          # Dispatches, new branches and unavailable history stay full.
           if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${base}^{commit}" 2>/dev/null; then
             git diff --name-only --no-renames -z "$base" HEAD > "$RUNNER_TEMP/changed-paths"
             run_full=false
@@ -62,7 +76,7 @@ jobs:
 
   source:
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.run_full != 'false' }}
+    if: ${{ needs.scope.outputs.run_full == 'true' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -72,8 +86,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Enforce workflow supply-chain policy
-        run: python3 scripts/check-workflow-supply-chain.py
       - name: Install exact Rust toolchain
         run: rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
       - name: Validate release tooling
@@ -83,8 +95,6 @@ jobs:
           python3 -I -B scripts/test-package-boundary.py
           python3 -I -B -m unittest discover -s tools/installer/tests -p test_product_sources.py -v
           cargo test --locked --manifest-path tools/installer/Cargo.toml --target x86_64-unknown-linux-gnu -p server-install-support --lib -- --test-threads=2
-          python3 -I -B scripts/test-installed-lifecycle-adapter.py
-          python3 -I -B scripts/test-installed-candidate-workflow.py
       - name: Identify exact source validation compilation environment
         id: source_environment
         shell: bash
@@ -109,9 +119,7 @@ jobs:
             target
           key: handy-desk-server-source-rust-v1-${{ runner.os }}-${{ runner.arch }}-rust-1.100.0-x86_64-unknown-linux-gnu-${{ steps.source_environment.outputs.fingerprint }}-${{ hashFiles('Cargo.lock', 'tools/web-build/Cargo.lock', 'tools/web-build/src/**', 'web/vite.config.js', '**/Cargo.toml', '**/build.rs', '.cargo/**', 'rust-toolchain.toml', 'tools/installer/**', 'web/package-lock.json', 'xcss-web-build.json', '.github/workflows/ci.yml') }}
       - name: Recompile first-party checks from the current checkout
-        run: |
-          cargo clean --package handy-desk-server --package device-management-protocol
-          cargo clean --package handy-desk-server --package device-management-protocol --target x86_64-unknown-linux-gnu
+        run: cargo clean --package handy-desk-server --package device-management-protocol --target x86_64-unknown-linux-gnu
       - name: Enforce the Linux AMD64 Server target boundary
         shell: bash
         run: |
@@ -141,16 +149,10 @@ jobs:
         run: npm --prefix web run build
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - name: Check the Server target
-        run: cargo check --locked --target x86_64-unknown-linux-gnu --workspace --all-targets
       - name: Lint the Server target
         run: cargo clippy --locked --target x86_64-unknown-linux-gnu --workspace --all-targets -- -D warnings
       - name: Test Rust and manifest contract
         run: cargo test --locked --target x86_64-unknown-linux-gnu --workspace -- --test-threads=2
-      - name: Test and lint the product protocol
-        run: |
-          cargo test --locked -p device-management-protocol
-          cargo clippy --locked -p device-management-protocol --all-targets -- -D warnings
       - name: Validate the embedded Web receipt builder
         run: |
           cargo +1.100.0 fmt --manifest-path tools/web-build/Cargo.toml -- --check
@@ -159,9 +161,9 @@ jobs:
       - name: Install browser acceptance engines
         working-directory: web
         run: npx playwright install --with-deps chromium firefox
-      - name: Verify instance and remote management UI
+      - name: Verify the administrator web console
         working-directory: web
-        run: npm run test:browser
+        run: node tests/browser-acceptance.mjs
       - name: Save successful source validation Cargo dependencies
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.source_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
@@ -176,7 +178,7 @@ jobs:
   installed_candidate:
     name: Installed release lifecycle
     needs: scope
-    if: ${{ !cancelled() && needs.scope.outputs.run_full != 'false' }}
+    if: ${{ needs.scope.outputs.run_full == 'true' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -192,7 +194,6 @@ jobs:
           persist-credentials: false
       - name: Enforce candidate workflow and packaging boundaries
         run: |
-          python3 -I -B scripts/check-workflow-supply-chain.py
           python3 -I -B scripts/test-installed-candidate-workflow.py
           python3 -I -B scripts/test-installed-lifecycle-adapter.py
       - name: Install exact Rust toolchain
