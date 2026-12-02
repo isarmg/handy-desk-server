@@ -1,5 +1,5 @@
 use super::{
-    HistoryReads, WorkerState,
+    ADMIN_SESSION_NAMESPACE, HistoryReads, WorkerState,
     clients::{require_client_channel, result_completes_pending},
     router,
     tasks::{TaskListQuery, run_admitted_task_write, task_page_response},
@@ -201,29 +201,38 @@ async fn test_router() -> Router {
 }
 
 #[tokio::test]
-async fn account_api_accepts_one_same_origin_effective_authority() {
+async fn legacy_web_account_and_administrator_registration_routes_are_unavailable() {
     let app = test_router().await;
-    for (origin, host, expected) in [
-        ("https://example.test", None, StatusCode::UNAUTHORIZED),
-        ("https://elsewhere.test", None, StatusCode::FORBIDDEN),
-        (
-            "https://example.test",
-            Some("example.test"),
-            StatusCode::FORBIDDEN,
-        ),
+    for (method, path) in [
+        (Method::POST, "/api/v1/account/register"),
+        (Method::POST, "/api/v1/account/login"),
+        (Method::POST, "/api/v1/account/logout"),
+        (Method::GET, "/api/v1/account"),
+        (Method::GET, "/api/v1/account/devices"),
+        (Method::GET, "/api/v1/account/grants"),
+        (Method::PUT, "/api/v1/account/grants/user%40example.test"),
+        (Method::POST, "/api/v1/auth/register"),
+        (Method::POST, "/api/v1/platform/administrators"),
     ] {
-        let mut request = axum::http::Request::builder()
-            .uri("https://example.test/api/v1/account")
-            .header(header::ORIGIN, origin);
-        if let Some(host) = host {
-            request = request.header(header::HOST, host);
-        }
         let response = app
             .clone()
-            .oneshot(request.body(Body::empty()).unwrap())
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"username":"new@example.test","password":"fixture-password-2026"}"#,
+                    ))
+                    .unwrap(),
+            )
             .await
             .unwrap();
-        assert_eq!(response.status(), expected);
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+        assert!(
+            !response.headers().contains_key(header::SET_COOKIE),
+            "{path}"
+        );
     }
 }
 
@@ -276,272 +285,66 @@ async fn policy(app: &Router, token: &str) -> device_management_protocol::Access
 }
 
 #[tokio::test]
-async fn account_devices_share_only_selected_hosts_and_recheck_revocation() {
-    use futures_util::FutureExt;
+async fn native_account_enrollment_preserves_device_identity_and_account_policy() {
+    use crate::db::accounts;
     use serde_json::json;
 
-    async fn enroll(app: &Router, username: &str, role: &str) -> (String, String) {
-        let token = db::random_token();
-        let body = json!({
-            "username": username,
-            "password": "Long-account-password!",
-            "role": role,
-            "name": role,
-            "installation_id": uuid::Uuid::new_v4(),
-            "credential": token,
-        });
-        let (status, binding) = request(
-            app,
-            Method::POST,
-            "/device-management/v4/account/enroll",
-            None,
-            Some(body.clone()),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{binding}");
-        let retry = request(
-            app,
+    let state = test_state().await;
+    let app = router(state.clone(), test_runtime()).unwrap();
+    let password = "Long-account-password!";
+    let encoded = xcss::admin_auth::hash_password(password).unwrap();
+    for username in ["alice@example.test", "bob@example.test"] {
+        accounts::create_user(&state.pool, username.into(), &encoded, "fixture-admin")
+            .await
+            .unwrap();
+    }
+
+    let enrollment = |username: &str, password: &str, role: &str, token: &str| {
+        json!({
+            "username": username, "password": password, "role": role, "name": role,
+            "installation_id": uuid::Uuid::new_v4(), "credential": token
+        })
+    };
+    let enroll = |body| {
+        request(
+            &app,
             Method::POST,
             "/device-management/v4/account/enroll",
             None,
             Some(body),
         )
-        .await;
-        assert_eq!(retry, (status, binding.clone()));
-        (binding["device_id"].as_str().unwrap().into(), token)
-    }
-
-    let state = test_state().await;
-    let app = router(state.clone(), test_runtime()).unwrap();
-    for (username, password) in [
-        ("Alice@example.test", "Long-account-password!"),
-        ("alice", "Long-account-password!"),
-        ("alice@example.test", "Legacy password with space"),
-    ] {
-        let (status, response) = request(
-            &app,
-            Method::POST,
-            "/api/v1/account/register",
-            None,
-            Some(json!({"username": username, "password": password})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
-    }
-    for username in ["alice@example.test", "bob@example.test"] {
-        let (status, account) = request(
-            &app,
-            Method::POST,
-            "/api/v1/account/register",
-            None,
-            Some(json!({"username": username, "password": "Long-account-password!"})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED, "{account}");
-    }
-    let (status, rejected) = request(
-        &app,
-        Method::POST,
-        "/api/v1/account/login",
-        None,
-        Some(json!({"username": "alice@example.test", "password": "Incorrect-password!"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "{rejected}");
-    let (status, rejected) = request(
-        &app,
-        Method::POST,
-        "/api/v1/account/login",
-        None,
-        Some(json!({"username": "Alice@example.test", "password": "Long-account-password!"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "{rejected}");
-    let (status, session) = request(
-        &app,
-        Method::POST,
-        "/api/v1/account/login",
-        None,
-        Some(json!({"username": "alice@example.test", "password": "Long-account-password!"})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{session}");
-    assert_eq!(session["username"], "alice@example.test");
-    let session_token = session["token"].as_str().unwrap();
-
-    let (alice_controller, alice_controller_token) =
-        enroll(&app, "alice@example.test", "controller").await;
-    let (host, host_token) = enroll(&app, "alice@example.test", "controlled").await;
-    let (private_host, _) = enroll(&app, "alice@example.test", "controlled").await;
-    let (bob_controller, bob_controller_token) =
-        enroll(&app, "bob@example.test", "controller").await;
-    assert_eq!(policy(&app, &alice_controller_token).await.peers.len(), 2);
-    assert!(policy(&app, &bob_controller_token).await.peers.is_empty());
-    let (status, owned) = request(
-        &app,
-        Method::GET,
-        "/api/v1/account/devices",
-        Some(session_token),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(owned.as_array().unwrap().len(), 3);
-    assert!(
-        !owned
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|entry| entry["id"] == bob_controller)
-    );
-
-    let observed = [
-        (&host, true),
-        (&bob_controller, true),
-        (&private_host, false),
-        (&alice_controller, false),
-    ]
-    .map(|(id, affected)| (id, state.operations.wake_for_device(id), affected));
-    let expect_wakes = |changed| {
-        for (id, wake, affected) in &observed {
-            assert_eq!(
-                wake.notified().now_or_never().is_some(),
-                changed && *affected,
-                "unexpected policy wake for {id}"
-            );
-        }
     };
-    let path = "/api/v1/account/grants/bob%40example.test";
-    let unauthorized = request(
-        &app,
-        Method::PUT,
-        path,
-        Some(&bob_controller_token),
-        Some(json!({"device_ids": [host]})),
-    )
-    .await;
-    assert_eq!(unauthorized.0, StatusCode::UNAUTHORIZED);
-    expect_wakes(false);
-    let shared = request(
-        &app,
-        Method::PUT,
-        path,
-        Some(session_token),
-        Some(json!({"device_ids": [host]})),
-    )
-    .await;
-    assert_eq!(shared.0, StatusCode::NO_CONTENT);
-    expect_wakes(true);
-    let unchanged = request(
-        &app,
-        Method::PUT,
-        path,
-        Some(session_token),
-        Some(json!({"device_ids": [host]})),
-    )
-    .await;
-    assert_eq!(unchanged.0, StatusCode::NO_CONTENT);
-    expect_wakes(false);
-    let invalid = request(
-        &app,
-        Method::PUT,
-        path,
-        Some(session_token),
-        Some(json!({"device_ids": [alice_controller]})),
-    )
-    .await;
-    assert_eq!(invalid.0, StatusCode::BAD_REQUEST);
-    expect_wakes(false);
-    let (status, grants) = request(
-        &app,
-        Method::GET,
-        "/api/v1/account/grants",
-        Some(session_token),
-        None,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        grants,
-        json!([{"username":"bob@example.test","device_ids":[host]}])
-    );
-    let bob_policy = policy(&app, &bob_controller_token).await;
-    assert_eq!(bob_policy.peers.len(), 1);
-    assert_eq!(bob_policy.peers[0].binding.device_id.to_string(), host);
-    let host_policy = policy(&app, &host_token).await;
-    let bob_peer = host_policy
-        .peers
-        .iter()
-        .find(|peer| peer.binding == bob_policy.binding)
-        .unwrap();
-    assert_eq!(bob_peer.session_key, bob_policy.peers[0].session_key);
-    assert_ne!(
-        bob_policy.peers[0].binding.device_id.to_string(),
-        private_host
-    );
+    let host = db::random_token();
+    for (username, password) in [
+        ("alice@example.test", "Incorrect-password!"),
+        ("Alice@example.test", password),
+    ] {
+        assert_eq!(
+            enroll(enrollment(username, password, "controlled", &host))
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let host_enrollment = enrollment("alice@example.test", password, "controlled", &host);
+    let result = enroll(host_enrollment.clone()).await;
+    assert_eq!(result.0, StatusCode::OK, "{}", result.1);
+    assert_eq!(enroll(host_enrollment).await, result);
 
-    let renamed = request(
-        &app,
-        Method::POST,
-        "/device-management/v4/account/enroll",
-        None,
-        Some(json!({
-            "username": "alice@example.test",
-            "password": "Long-account-password!",
-            "role": "controlled",
-            "name": "Office host",
-            "installation_id": host_policy.binding.installation_id,
-            "credential": host_token,
-        })),
-    )
-    .await;
-    assert_eq!(
-        renamed,
-        (
-            StatusCode::OK,
-            serde_json::to_value(&host_policy.binding).unwrap()
-        )
-    );
-    let refreshed = policy(&app, &bob_controller_token).await;
-    assert_eq!(refreshed.peers[0].name, "Office host");
-    assert_eq!(
-        refreshed.peers[0].session_key,
-        bob_policy.peers[0].session_key
-    );
-
-    let removed = request(
-        &app,
-        Method::PUT,
-        path,
-        Some(session_token),
-        Some(json!({"device_ids": []})),
-    )
-    .await;
-    assert_eq!(removed.0, StatusCode::NO_CONTENT);
-    expect_wakes(true);
-    assert!(policy(&app, &bob_controller_token).await.peers.is_empty());
-    assert_eq!(policy(&app, &host_token).await.peers.len(), 1);
-    let logout = request(
-        &app,
-        Method::POST,
-        "/api/v1/account/logout",
-        Some(session_token),
-        None,
-    )
-    .await;
-    assert_eq!(logout.0, StatusCode::NO_CONTENT);
-    assert_eq!(
-        request(
-            &app,
-            Method::GET,
-            "/api/v1/account/devices",
-            Some(session_token),
-            None
-        )
-        .await
-        .0,
-        StatusCode::UNAUTHORIZED
-    );
+    let alice = db::random_token();
+    let bob = db::random_token();
+    for (username, token) in [("alice@example.test", &alice), ("bob@example.test", &bob)] {
+        let (status, body) = enroll(enrollment(username, password, "controller", token)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let host_policy = policy(&app, &host).await;
+    let own = policy(&app, &alice).await;
+    assert_eq!(own.peers.len(), 1);
+    assert_eq!(host_policy.peers.len(), 1);
+    assert_eq!(own.peers[0].binding, host_policy.binding);
+    assert_eq!(host_policy.peers[0].binding, own.binding);
+    assert_eq!(own.peers[0].session_key, host_policy.peers[0].session_key);
+    assert!(policy(&app, &bob).await.peers.is_empty());
 }
 
 async fn test_device_administrator(
@@ -679,22 +482,13 @@ async fn admin_device_revoke_wakes_the_target_and_current_policy_peers() {
     let state = test_state().await;
     let app = router(state.clone(), test_runtime()).unwrap();
     let admin = test_device_administrator(&state, &app).await;
+    let password = xcss::admin_auth::hash_password("Long-account-password!").unwrap();
     let mut owners = BTreeMap::new();
     for username in ["owner@example.test", "recipient@example.test"] {
-        let (status, response) = request(
-            &app,
-            Method::POST,
-            "/api/v1/account/register",
-            None,
-            Some(serde_json::json!({"username": username, "password": "Long-account-password!"})),
-        )
-        .await;
-        assert_eq!(status, StatusCode::CREATED, "{response}");
-        let owner = accounts::password_record(&state.pool, username)
+        let owner = accounts::create_user(&state.pool, username.into(), &password, "fixture-admin")
             .await
-            .unwrap()
             .unwrap();
-        owners.insert(username, owner.account_id);
+        owners.insert(username, owner.account_id.to_string());
     }
     let mut devices = BTreeMap::new();
     for (name, owner, role) in [
@@ -764,16 +558,16 @@ async fn admin_device_revoke_wakes_the_target_and_current_policy_peers() {
     )
     .await
     .unwrap();
-    let mut tx = state.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-    accounts::replace_grants(
-        &mut tx,
-        &owners["owner@example.test"],
-        "recipient@example.test",
-        vec![id("Shared host"), id("Second shared host")],
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
+    for name in ["Shared host", "Second shared host"] {
+        accounts::set_host_grant(
+            &state.pool,
+            &db::token_hash(token(name)),
+            "recipient@example.test",
+            true,
+        )
+        .await
+        .unwrap();
+    }
 
     let wakes = devices
         .values()
@@ -875,7 +669,7 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
     use serde_json::json;
     use std::collections::HashSet;
 
-    async fn add_host(state: &WorkerState, owner: &str) -> uuid::Uuid {
+    async fn add_host(state: &WorkerState, owner: &str, credential: &str) -> uuid::Uuid {
         accounts::enroll(
             &state.pool,
             &state.secrets,
@@ -884,7 +678,7 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
                 installation_id: uuid::Uuid::new_v4(),
                 name: "Fixture host",
                 role: InstanceRole::Controlled,
-                credential: &db::random_token(),
+                credential,
             },
         )
         .await
@@ -895,54 +689,47 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
     let state = test_state().await;
     let app = router(state.clone(), test_runtime()).unwrap();
     let password = "Long-account-password!";
-    for username in ["alice@example.test", "bob@example.test"] {
+    let encoded = xcss::admin_auth::hash_password(password).unwrap();
+    let alice = accounts::create_user(
+        &state.pool,
+        "alice@example.test".into(),
+        &encoded,
+        "fixture-admin",
+    )
+    .await
+    .unwrap()
+    .account_id
+    .to_string();
+    let bob = accounts::create_user(
+        &state.pool,
+        "bob@example.test".into(),
+        &encoded,
+        "fixture-admin",
+    )
+    .await
+    .unwrap()
+    .account_id
+    .to_string();
+    let bob_host = add_host(&state, &bob, &db::random_token()).await;
+    let mut expected = HashSet::from([bob_host]);
+    for index in 0..MAX_ACCESS_PEERS {
+        let token = db::random_token();
+        let host = add_host(&state, &alice, &token).await;
         let (status, response) = request(
             &app,
-            Method::POST,
-            "/api/v1/account/register",
-            None,
-            Some(json!({"username":username,"password":password})),
+            Method::PUT,
+            "/device-management/v4/sharing/bob%40example.test",
+            Some(&token),
+            Some(json!({"allowed":true})),
         )
         .await;
-        assert_eq!(status, StatusCode::CREATED, "{response}");
+        if index < MAX_ACCESS_PEERS - 1 {
+            assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
+            expected.insert(host);
+        } else {
+            assert_eq!(status, StatusCode::CONFLICT, "{response}");
+        }
     }
-    let alice = accounts::password_record(&state.pool, "alice@example.test")
-        .await
-        .unwrap()
-        .unwrap();
-    let bob = accounts::password_record(&state.pool, "bob@example.test")
-        .await
-        .unwrap()
-        .unwrap();
-    let bob_host = add_host(&state, &bob.account_id).await;
-    let mut alice_hosts = Vec::new();
-    for _ in 0..MAX_ACCESS_PEERS {
-        alice_hosts.push(add_host(&state, &alice.account_id).await);
-    }
-
-    let alice_token = accounts::start_session(&state.pool, &alice.account_id)
-        .await
-        .unwrap();
-    let existing = &alice_hosts[..MAX_ACCESS_PEERS - 1];
-    let path = "/api/v1/account/grants/bob%40example.test";
-    let (status, response) = request(
-        &app,
-        Method::PUT,
-        path,
-        Some(&alice_token),
-        Some(json!({"device_ids":existing})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{response}");
-    let (status, response) = request(
-        &app,
-        Method::PUT,
-        path,
-        Some(&alice_token),
-        Some(json!({"device_ids":alice_hosts})),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT, "{response}");
 
     let token = db::random_token();
     let (status, response) = request(
@@ -961,7 +748,6 @@ async fn grant_capacity_preserves_first_controller_sign_in() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{response}");
-    let expected: HashSet<_> = existing.iter().copied().chain([bob_host]).collect();
     let actual: HashSet<_> = policy(&app, &token)
         .await
         .peers
@@ -1380,20 +1166,12 @@ async fn compact_account_replacement_wakes_current_peers_but_retry_does_not() {
     let app = router(state.clone(), test_runtime()).unwrap();
     let username = "paired@example.test";
     let password = "Long-account-password!";
-    let registered = request(
-        &app,
-        Method::POST,
-        "/api/v1/account/register",
-        None,
-        Some(serde_json::json!({"username": username, "password": password})),
-    )
-    .await;
-    assert_eq!(registered.0, StatusCode::CREATED);
-    let account_id = accounts::password_record(&state.pool, username)
+    let encoded = xcss::admin_auth::hash_password(password).unwrap();
+    let account_id = accounts::create_user(&state.pool, username.into(), &encoded, "fixture-admin")
         .await
         .unwrap()
-        .unwrap()
-        .account_id;
+        .account_id
+        .to_string();
     let controller = {
         let token = db::random_token();
         let binding = accounts::enroll(
@@ -2618,18 +2396,58 @@ async fn administrator_user_management_deletes_sessions_and_owned_devices() {
         serde_json::from_slice(&listed.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(users, json!([user]));
 
-    let (status, session) = request(
+    let login = app
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::HOST, "localhost")
+                .header(header::ORIGIN, "http://localhost")
+                .header(xcss::admin_auth::SEC_FETCH_SITE_HEADER, "same-origin")
+                .body(Body::from(credentials.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login.status(), StatusCode::UNAUTHORIZED);
+    assert!(!login.headers().contains_key(header::SET_COOKIE));
+
+    let legacy_token = db::random_token();
+    let now = db::now_micros().unwrap();
+    sqlx::query("INSERT INTO account_sessions VALUES(?,?,?,?)")
+        .bind(db::token_hash(&legacy_token).as_slice())
+        .bind(account_id)
+        .bind(now)
+        .bind(now + 60_000_000)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+
+    let (status, _) = request(
         &app,
-        Method::POST,
-        "/api/v1/account/login",
+        Method::GET,
+        "/api/v1/users",
+        Some(&legacy_token),
         None,
-        Some(credentials.clone()),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
-    let session = session["token"].as_str().unwrap();
-    let (status, _) = request(&app, Method::GET, "/api/v1/users", Some(session), None).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let admin_cookie = xcss::admin_core::session_cookie_name(
+        ADMIN_SESSION_NAMESPACE,
+        state.administrator_origin_mode,
+    )
+    .unwrap();
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/v1/users")
+                .header(header::COOKIE, format!("{admin_cookie}={legacy_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
     let token = db::random_token();
     let (status, binding) = request(
@@ -2658,8 +2476,13 @@ async fn administrator_user_management_deletes_sessions_and_owned_devices() {
         app.clone().oneshot(delete()).await.unwrap().status(),
         StatusCode::NOT_FOUND
     );
-    let (status, _) = request(&app, Method::GET, "/api/v1/account", Some(session), None).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let legacy_sessions: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM account_sessions WHERE account_id=?")
+            .bind(account_id)
+            .fetch_one(&state.pool)
+            .await
+            .unwrap();
+    assert_eq!(legacy_sessions, 0);
     let (status, _) = request(
         &app,
         Method::GET,
@@ -2694,16 +2517,26 @@ async fn authenticated_hosts_share_only_their_own_device_and_wake_affected_peers
     let state = test_state().await;
     let app = router(state.clone(), test_runtime()).unwrap();
     let password = xcss::admin_auth::hash_password("fixture-password-2026").unwrap();
-    let owner = accounts::register(&state.pool, "owner@example.test".into(), &password, None)
-        .await
-        .unwrap()
-        .account_id
-        .to_string();
-    let recipient = accounts::register(&state.pool, "reader@example.test".into(), &password, None)
-        .await
-        .unwrap()
-        .account_id
-        .to_string();
+    let owner = accounts::create_user(
+        &state.pool,
+        "owner@example.test".into(),
+        &password,
+        "fixture-admin",
+    )
+    .await
+    .unwrap()
+    .account_id
+    .to_string();
+    let recipient = accounts::create_user(
+        &state.pool,
+        "reader@example.test".into(),
+        &password,
+        "fixture-admin",
+    )
+    .await
+    .unwrap()
+    .account_id
+    .to_string();
 
     async fn enroll(
         state: &WorkerState,

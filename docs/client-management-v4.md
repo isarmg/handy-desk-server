@@ -1,6 +1,6 @@
 # 设备管理协议 v4
 
-设备 HTTP/WSS 入口为 `/device-management/v4/account/enroll`、`/device-management/v4/pairing`、`/device-management/v4/enroll`、`/device-management/v4/identity`、`/device-management/v4/connect`、`/device-management/v4/access`、`/device-management/v4/unbind`。管理员设备 API 位于 `/api/v1/rustdesk/`，网页账号 API 位于 `/api/v1/account/`。[账号 API](access-control.md)
+设备 HTTP/WSS 入口为 `/device-management/v4/account/enroll`、`/device-management/v4/pairing`、`/device-management/v4/enroll`、`/device-management/v4/identity`、`/device-management/v4/connect`、`/device-management/v4/access`、`/device-management/v4/unbind`。管理员设备 API 位于 `/api/v1/rustdesk/`，普通账号由 Web 管理员创建，客户端使用已有账号完成设备登记。[账号 API](access-control.md)
 
 Hello 绑定 manager_id、device_id、installation_id；能力声明允许 backend=rustdesk 或 one_kvm、execution_mode=embedded；backend 和 role 均为必填字段，必须与实例创建时的固定类型和角色一致，携带客户端版本、平台与诊断能力。管理通道认证不等于 RustDesk 对等会话授权。
 
