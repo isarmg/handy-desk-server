@@ -45,7 +45,7 @@ fn intrinsic_rules() -> [Value; 4] {
 
 pub(crate) fn current_rules(source_bound: bool) -> Value {
     let root_rules = [
-        json!({"kind":"root-state-paths","fields":[],"arguments":{"paths":[data_path_spec()],"protected":xcss::server_layout::ROOT_RESERVED_DIRECTORIES}}),
+        json!({"kind":"root-state-paths","fields":[],"arguments":{"paths":[data_path_spec()],"protected":server_foundation::server_layout::ROOT_RESERVED_DIRECTORIES}}),
         json!({"kind":"external-web-override","fields":["/development_web_dir"],"arguments":{"development_pointer":"/development","source_bound":source_bound}}),
     ];
     Value::Array(intrinsic_rules().into_iter().chain(root_rules).collect())
@@ -54,14 +54,18 @@ pub(crate) fn current_rules(source_bound: bool) -> Value {
 #[cfg(test)]
 pub(crate) fn validate_intrinsic(
     settings: &Settings,
-    source: xcss::config::ConfigSource,
-) -> Result<(), xcss::config::ConfigError> {
+    source: server_foundation::config::ConfigSource,
+) -> Result<(), server_foundation::config::ConfigError> {
     let value = serde_json::to_value(settings).map_err(|_| {
-        xcss::config::ConfigError::new(xcss::config::Reason::InvalidMapping, "", source)
+        server_foundation::config::ConfigError::new(
+            server_foundation::config::Reason::InvalidMapping,
+            "",
+            source,
+        )
     })?;
     // Intrinsic rules do not refer to an installation root. Runtime additionally
     // validates all root-dependent rules with its explicit physical ROOT.
-    xcss::configuration_contract::validate_rules(
+    server_foundation::configuration_contract::validate_rules(
         &Value::Array(intrinsic_rules().into()),
         &value,
         Path::new("/configuration-validation"),
@@ -73,10 +77,19 @@ pub(crate) fn validate(
     settings: &Settings,
     root: &Path,
     source_bound: bool,
-    source: xcss::config::ConfigSource,
-) -> Result<(), xcss::config::ConfigError> {
+    source: server_foundation::config::ConfigSource,
+) -> Result<(), server_foundation::config::ConfigError> {
     let value = serde_json::to_value(settings).map_err(|_| {
-        xcss::config::ConfigError::new(xcss::config::Reason::InvalidMapping, "", source)
+        server_foundation::config::ConfigError::new(
+            server_foundation::config::Reason::InvalidMapping,
+            "",
+            source,
+        )
     })?;
-    xcss::configuration_contract::validate_rules(&current_rules(source_bound), &value, root, source)
+    server_foundation::configuration_contract::validate_rules(
+        &current_rules(source_bound),
+        &value,
+        root,
+        source,
+    )
 }
